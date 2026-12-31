@@ -211,7 +211,7 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
                 let id = req.param(0) ?? ""
                 try {
                     let _ = set_status(id.clone(), g.set.clone(), g.names.clone(), g.cards.clone())?
-                    http.Response.json(200, deck_status(id, .None)?)
+                    http.Response.json(200, deck_status_cached(id, .None, .None)?)
                 } catch {
                     Rejected { status, error, message } => problem(status, error, message),
                     e => problem(500, "storage", "The deck database failed: $e"),
@@ -225,7 +225,7 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
                 let id = req.param(0) ?? ""
                 try {
                     let _ = set_moxfield(id.clone(), (g.moxfield_url.clone() ?? "").trim())?
-                    http.Response.json(200, deck_status(id, .None)?)
+                    http.Response.json(200, deck_status_cached(id, .None, .None)?)
                 } catch {
                     Rejected { status, error, message } => problem(status, error, message),
                     e => problem(500, "storage", "The deck database failed: $e"),

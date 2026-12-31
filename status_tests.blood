@@ -2,7 +2,7 @@ namespace marduk
 
 priv fn st_failed() -> Rejected { Rejected { status: 0, error: "x", message: "x" } }
 
-priv fn st_counts(deck_id: str, name: str) -> StatusEntry needs { sql.Db } fails { sql.Error, Rejected } {
+priv fn st_counts(deck_id: str, name: str) -> StatusEntry needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
     for e in deck_status(deck_id, .None)?.entries {
         if e.name == name { return e.clone() }
     }
@@ -227,7 +227,7 @@ test "a database from before card status gets the Moxfield column once, and keep
         init_store()?
         let d = deck_get("old")? ?? fail st_failed()
         assert d.version == 3 && d.moxfield_url == ""
-        assert deck_status("old", .None)?.summary.owned == 1
+        assert deck_status_cached("old", .None, .None)?.summary.owned == 1
     }
 }
 
@@ -278,7 +278,7 @@ priv fn st_fails_set(deck_id: str, set: Option<str>, names: Vec<str>, cards: Vec
     r.is_none()
 }
 
-priv fn st_fails_get(deck_id: str, only: Option<str>) -> bool needs { sql.Db } {
+priv fn st_fails_get(deck_id: str, only: Option<str>) -> bool needs { sql.Db, http.Client, std.sys.Clock } {
     let r: Option<DeckStatus> = try deck_status(deck_id, only)
     r.is_none()
 }

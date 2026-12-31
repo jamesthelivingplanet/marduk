@@ -27,7 +27,20 @@ pub struct SfLegalities {
 }
 
 @derive(std.Json)
+pub struct SfPrices {
+    pub usd: Option<str>
+    pub usd_foil: Option<str>
+}
+
+@derive(std.Json)
+pub struct SfPurchase {
+    pub tcgplayer: Option<str>
+}
+
+@derive(std.Json)
 pub struct SfCard {
+    pub prices: Option<SfPrices>
+    pub purchase_uris: Option<SfPurchase>
     pub image_uris: Option<SfImages>
     pub rarity: Option<str>
     pub set: Option<str>
@@ -137,6 +150,19 @@ pub fn to_card(key: str, c: SfCard, now: i64) -> Option<Card> {
     })
 }
 
+/// The price record of a Scryfall card: the USD prices of its default printing and where to buy it (empty text when Scryfall has none).
+pub fn to_price(key: str, c: SfCard, now: i64) -> Price {
+    let usd = ""
+    let foil = ""
+    if c.prices is .Some(p) {
+        usd = p.usd.clone() ?? ""
+        foil = p.usd_foil.clone() ?? ""
+    }
+    let url = ""
+    if c.purchase_uris is .Some(u) { url = u.tcgplayer.clone() ?? "" }
+    Price { key: key.clone(), usd: usd, usd_foil: foil, buy_url: url, fetched_at: now }
+}
+
 /// The keys under which a returned card can be matched to what was asked for: its full name and each face name.
 priv fn names_of(c: SfCard) -> Vec<str> {
     let out: Vec<str> = [name_key(c.name)]
@@ -196,6 +222,7 @@ pub fn fetch_missing(wanted: Vec<(str, str)>) -> FetchReport needs { http.Client
                 if names_of(c).contains(pair.1) {
                     if to_card(pair.1, c, now) is .Some(card) {
                         if (try card_put(card)).is_ok() { stored = true }
+                        let _ = try price_put(to_price(pair.1, c.clone(), now))
                     }
                     break
                 }

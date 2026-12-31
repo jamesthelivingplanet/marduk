@@ -36,6 +36,27 @@ pub struct StatusEntry {
     pub owned: u64
     pub proxy: u64
     pub missing: u64
+    /// USD price of Scryfall's default printing of the name, as Scryfall states it; left out when Scryfall has none.
+    @std.Json(omit_empty)
+    pub price_usd: Option<str>
+    @std.Json(omit_empty)
+    pub buy_url: Option<str>
+}
+
+/// The totals of get_deck, with what the missing copies would cost.
+@derive(std.Json)
+pub struct PricedSummary {
+    pub total: u64
+    pub owned: u64
+    pub proxy: u64
+    pub missing: u64
+    /// Sum of price_usd x missing copies, over the cards that have a price.
+    pub missing_total_usd: str
+    /// Cards with missing copies that have no price (they are not in missing_total_usd).
+    pub missing_unpriced: u64
+    /// The oldest price date among the deck's priced cards.
+    @std.Json(omit_empty)
+    pub prices_as_of: Option<str>
 }
 
 /// The answer of get_deck.
@@ -46,12 +67,21 @@ pub struct DeckStatus {
     pub list_version: i64
     pub view_url: str
     pub moxfield_url: str
-    pub summary: Summary
+    pub summary: PricedSummary
     pub entries: Vec<StatusEntry>
     /// With `only` = proxy or missing: one `qty name` line per card, using that status's count.
     @std.Json(omit_empty)
     pub text: Option<str>
+    pub prices_note: str
+    /// Set when Scryfall could not be asked for newer prices: the prices shown are the old ones, dated by prices_as_of.
+    @std.Json(omit_empty)
+    pub prices_error: Option<str>
 }
+
+/// A price older than this is asked for again when its deck is read.
+pub const PRICE_MAX_AGE_SECS: i64 = 24 * 3600
+
+pub const PRICES_NOTE: str = "Prices are USD for Scryfall's default printing of each card name (not the printing you own), as of prices_as_of."
 
 /// The answer of set_status.
 @derive(std.Json)
@@ -150,8 +180,89 @@ pub fn summary_of(items: Vec<Item>) -> Summary {
     s
 }
 
-pub fn entries_of(items: Vec<Item>) -> Vec<StatusEntry> {
-    items.map { it => StatusEntry { name: it.name.clone(), qty: it.qty, commander: it.commander, owned: owned_of(it.clone()), proxy: it.proxy, missing: it.missing } }
+pub fn entries_of(items: Vec<Item>, prices: Map<str, Price>) -> Vec<StatusEntry> {
+    items.map { it => priced_entry(it.clone(), prices.clone()) }
+}
+
+priv fn priced_entry(it: Item, prices: Map<str, Price>) -> StatusEntry {
+    let usd: Option<str> = .None
+    let url: Option<str> = .None
+    if prices.get_view(it.key) is .Some(p) {
+        if !p.usd.is_empty() { usd = .Some(p.usd.clone()) }
+        if !p.buy_url.is_empty() { url = .Some(p.buy_url.clone()) }
+    }
+    StatusEntry { name: it.name.clone(), qty: it.qty, commander: it.commander, owned: owned_of(it.clone()), proxy: it.proxy, missing: it.missing, price_usd: usd, buy_url: url }
+}
+
+// ---- prices ----
+
+/// Scryfall's decimal text ("12.34", "1", "0.5") in cents, or `None` when it is empty or not a price.
+pub fn cents_of(s: str) -> Option<i64> {
+    let t = s.trim()
+    if t.is_empty() { return .None }
+    let parts = t.split(".")
+    if parts.len() > 2 { return .None }
+    let whole: Option<i64> = try { .Some(std.num.parse_i64(parts[0])?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+    let frac: Option<i64> = .Some(0)
+    if parts.len() == 2 {
+        let f: str = parts[1].clone()
+        if f.len() == 1 { f = "${f}0" }
+        if f.len() > 2 { f = sub(f, 0, 2).clone() }
+        frac = try { .Some(std.num.parse_i64(f)?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+    }
+    let .Some(w) = whole else { return .None }
+    let .Some(c) = frac else { return .None }
+    if w < 0 || c < 0 { return .None }
+    .Some(w * 100 + c)
+}
+
+/// Cents as dollars with two decimals ("12.30").
+pub fn dollars(cents: i64) -> str {
+    let c = cents % 100
+    let pad: str = if c < 10 { "0" } else { "" }
+    "${cents / 100}.$pad$c"
+}
+
+/// The totals of get_deck: copies by status, plus the cost of the missing ones at the default-printing price.
+pub fn priced_summary(items: Vec<Item>, prices: Map<str, Price>) -> PricedSummary {
+    let s = summary_of(items.clone())
+    let total: i64 = 0
+    let unpriced: u64 = 0
+    let oldest: i64 = 0
+    let seen = false
+    for it in items {
+        let cents: Option<i64> = .None
+        if prices.get_view(it.key) is .Some(p) {
+            cents = cents_of(p.usd.clone())
+            if !seen || p.fetched_at < oldest { oldest = p.fetched_at; seen = true }
+        }
+        if it.missing > 0 {
+            if cents is .Some(c) { total += c * it.missing.to_i64() } else { unpriced += 1 }
+        }
+    }
+    PricedSummary {
+        total: s.total, owned: s.owned, proxy: s.proxy, missing: s.missing, missing_total_usd: dollars(total), missing_unpriced: unpriced,
+        prices_as_of: if seen { .Some(iso(oldest)) } else { .None },
+    }
+}
+
+/// Asks Scryfall again about the deck's cards whose price is missing or older than 24 hours, in the same batched
+/// collection call that fills the card cache. Returns why it failed, or `None`; on failure the old prices stay.
+pub fn refresh_prices(entries: Vec<Entry>) -> Option<str> needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error } {
+    let keys: Vec<str> = entries.map { e => e.key.clone() }
+    let cards = cards_get(keys.clone())?
+    let prices = prices_get(keys)?
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let want: Vec<(str, str)> = []
+    for e in entries {
+        if cards.contains(e.key) {
+            let stale = true
+            if prices.get_view(e.key) is .Some(p) { stale = now - p.fetched_at > PRICE_MAX_AGE_SECS }
+            if stale { want.push((e.name.clone(), e.key.clone())) }
+        }
+    }
+    if want.is_empty() { return .None }
+    fetch_missing(want).error
 }
 
 /// How many cards have different proxy/missing counts in `b` than in `a` (same cards, same order).
@@ -293,16 +404,26 @@ priv fn status_base() -> str needs { sql.Db } fails { sql.Error } {
 }
 
 /// The entries of a deck with their statuses. `only` (owned, proxy or missing) keeps the cards with copies of that status; proxy and missing add `text`.
-pub fn deck_status(deck_id: str, only: Option<str>) -> DeckStatus needs { sql.Db } fails { sql.Error, Rejected } {
+/// Prices older than 24 hours are asked for again first (one batched Scryfall call); if Scryfall fails, the old prices are kept and `prices_error` says so.
+pub fn deck_status(deck_id: str, only: Option<str>) -> DeckStatus needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
+    let deck = status_deck(deck_id)?
+    let err = refresh_prices(parse_decklist(deck.list_text).entries)?
+    deck_status_cached(deck_id, only, err)?
+}
+
+/// Like `deck_status` but reads only what is stored: no Scryfall request.
+pub fn deck_status_cached(deck_id: str, only: Option<str>, prices_error: Option<str>) -> DeckStatus needs { sql.Db } fails { sql.Error, Rejected } {
     let deck = status_deck(deck_id)?
     let items = status_items(deck.clone())?
+    let keys: Vec<str> = items.map { it => it.key.clone() }
+    let prices = prices_get(keys)?
     let which = only.clone() ?? ""
     if !which.is_empty() && which != "owned" && which != "proxy" && which != "missing" {
         fail bad_status("invalid_only", "only must be owned, proxy or missing, not `$which`.")
     }
     let shown: Vec<StatusEntry> = []
     let lines: Vec<str> = []
-    for e in entries_of(items.clone()) {
+    for e in entries_of(items.clone(), prices.clone()) {
         let n: u64 = if which == "owned" { e.owned } else if which == "proxy" { e.proxy } else if which == "missing" { e.missing } else { e.qty }
         if which.is_empty() || n > 0 {
             if which == "proxy" || which == "missing" { lines.push("$n ${e.name}") }
@@ -312,7 +433,8 @@ pub fn deck_status(deck_id: str, only: Option<str>) -> DeckStatus needs { sql.Db
     let text: Option<str> = if which == "proxy" || which == "missing" { .Some(std.text.join(lines, "\n")) } else { .None }
     DeckStatus {
         deck_id: deck.id.clone(), deck_name: deck.name.clone(), list_version: deck.version, view_url: "${status_base()?}/decks/${deck.id}",
-        moxfield_url: deck.moxfield_url.clone(), summary: summary_of(items), entries: shown, text: text,
+        moxfield_url: deck.moxfield_url.clone(), summary: priced_summary(items, prices), entries: shown, text: text,
+        prices_note: PRICES_NOTE, prices_error: prices_error.clone(),
     }
 }
 

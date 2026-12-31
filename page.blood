@@ -78,6 +78,9 @@ a.nm{color:inherit;text-decoration:underline;text-decoration-color:rgba(255,255,
 .lt{width:100%;border-collapse:collapse;font-size:13px}.lt th{position:sticky;top:0;text-align:left;font:600 11px/1 ui-sans-serif,system-ui;letter-spacing:.1em;text-transform:uppercase;color:var(--mut);padding:8px 8px;background:#0e1122}.lt td{padding:5px 8px;border-top:1px solid var(--line);vertical-align:middle}.lt tr:hover td{background:rgba(255,255,255,.03)}.lt td.n{text-align:right;color:var(--mut)}
 .stp{display:inline-flex;align-items:center;gap:2px}.stp button{width:22px;height:22px;padding:0;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid var(--line);line-height:1}.stp button:hover{background:rgba(255,255,255,.16)}.stp span{min-width:1.6em;text-align:center;font-variant-numeric:tabular-nums}.stp.z span{color:var(--mut)}
 .lbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}.lerr{color:#ff9a9a;min-height:1.2em;font-size:13px;margin:0 0 8px}
+a.prc{position:absolute;z-index:3;right:8px;top:8px;padding:4px 8px;border-radius:99px;background:rgba(8,10,20,.82);border:1px solid var(--line);color:#bfe9c9;font:700 11px/1 ui-sans-serif,system-ui;text-decoration:none}a.prc:hover{color:var(--gold);border-color:var(--gold)}
+.pnote{color:var(--mut);font-size:12px;margin:-6px 0 12px}.pnote .bad{margin-left:6px}.mtot{font-weight:600;color:#bfe9c9}
+.lt td a.pl{color:#bfe9c9;text-decoration:none}.lt td a.pl:hover{color:var(--gold)}
 .mox input{margin-bottom:6px}.mox .err{color:#ff9a9a;font-size:12px;min-height:1em}
 </style></head><body>
 <div class=wrap id=app></div>
@@ -85,6 +88,8 @@ a.nm{color:inherit;text-decoration:underline;text-decoration-color:rgba(255,255,
 <script>
 const D=/*DATA*/null,R=D.reply,C=D.cards;let E=D.entries,MOX=D.moxfield_url||'';
 const ent=c=>E[c.e],po=c=>ent(c).proxy,mi=c=>ent(c).missing,ow=c=>ent(c).owned,sc=n=>'https://scryfall.com/search?q='+encodeURIComponent('!"'+n+'"');
+const buy=c=>ent(c).buy_url||sc(c.n),cents=e=>{const v=Math.round(parseFloat(e.price_usd)*100);return isNaN(v)?null:v},usd=n=>'$'+(n/100).toFixed(2);
+const chip=c=>ent(c).price_usd?`<a class=prc href='${esc(buy(c))}' target=_blank rel=noopener title='Scryfall default printing, as of ${esc((D.prices_as_of||'').slice(0,10))}'>$${esc(ent(c).price_usd)}</a>`:'';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COL={W:'#f6f1d6',U:'#8cc4f4',B:'#a99fb0',R:'#f1957a',G:'#85c997',C:'#d1cbc4'},NAMES={W:'White',U:'Blue',B:'Black',R:'Red',G:'Green',C:'Colorless'};
 const TYPES=['Creature','Planeswalker','Battle','Instant','Sorcery','Artifact','Enchantment','Land'];
@@ -110,7 +115,7 @@ function cell(c){
 return `<div class='cell${c.cmd?' cmd':''}' data-i=${c.i}><div class=card data-r='${esc(c.r)}'>${po(c)||mi(c)?`<span class=bdg>${po(c)?`<i class=p>proxy ×${po(c)}</i>`:''}${mi(c)?`<i class=m>missing ×${mi(c)}</i>`:''}</span>`:''}
 <div class=face><b>${esc(c.n)}</b><span>${cost(c.cost)}</span><em>${esc(c.t)}</em><p>${esc(c.tx)}</p></div>
 ${c.img?`<img src='${esc(c.img)}' alt='${esc(c.n)}' loading=lazy decoding=async draggable=false onerror='this.remove()'>`:''}
-<div class=foil></div><div class=glare></div>${c.q>1?`<span class=qty>×${c.q}</span>`:''}${c.cmd?'<span class=crown>★ Commander</span>':''}</div></div>`}
+<div class=foil></div><div class=glare></div>${chip(c)}${c.q>1?`<span class=qty>×${c.q}</span>`:''}${c.cmd?'<span class=crown>★ Commander</span>':''}</div></div>`}
 function render(){const gs=groups();shown=gs.flatMap(g=>g[1]);const n=shown.reduce((a,c)=>a+c.q,0);
 $('#cards').innerHTML=F.view==='list'?listHtml():(gs.map(([k,l])=>`<section class='grp${shut_.has(k)?' shut':''}'><h2 data-g='${esc(k)}'>${F.view==='all'?'':'<u></u>'}${esc(k)} <small>${l.reduce((a,c)=>a+c.q,0)} cards${k==='Whole deck'?'':' · '+l.length+' different'}</small></h2><div class=grid>${l.map(cell).join('')}</div></section>`).join('')||`<div class=empty>No cards match these filters.</div>`)
 +(!F.q&&!F.col.size&&!F.typ.size&&!F.mv.size&&F.st==='all'&&(R.unknown_cards||[]).length?`<section class=grp><h2>Unknown cards <small>${R.unknown_cards.length}</small></h2><div class=grid>${R.unknown_cards.map(u=>`<div class='cell unk'><div class=card><div class=face><b>${esc(u.name)}</b><em>${u.reason==='not_found'?'Scryfall does not know this name':'Not fetched yet; asked again next request'}</em></div></div></div>`).join('')}</div></section>`:'');
@@ -118,6 +123,10 @@ document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.v
 $('#count').textContent=n+' of '+C.reduce((a,c)=>a+c.q,0)+' cards';
 const sm=E.reduce((a,e)=>(a.o+=e.owned,a.p+=e.proxy,a.m+=e.missing,a.n+=e.qty,a),{o:0,p:0,m:0,n:0});
 $('#sumline').innerHTML=`<b>${sm.o}</b> owned · <b>${sm.p}</b> proxy · <b>${sm.m}</b> missing of <b>${sm.n}</b>`;
+let tot=0,unp=0;E.forEach(e=>{if(e.missing>0){const v=cents(e);v===null?unp++:tot+=v*e.missing}});
+$('#misstot').hidden=F.st!=='missing';$('#misstot').innerHTML=`Missing total <span class=mtot>${usd(tot)}</span>${unp?` · ${unp} missing card${unp>1?'s have':' has'} no price`:''}`;
+const priced=E.some(e=>e.price_usd);$('#pnote').hidden=!priced&&!D.prices_error;
+$('#pnote').innerHTML=(priced?`Prices are USD for Scryfall's default printing of each card name${D.prices_as_of?', as of '+esc(D.prices_as_of.slice(0,10)):''}.`:'No prices yet.')+(D.prices_error?`<span class=bad>Could not refresh prices (${esc(D.prices_error)}); showing the older ones.</span>`:'');
 document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===F.st));$('#copylist').hidden=!(F.st==='proxy'||F.st==='missing');
 const mc=$('#moxchip');mc.hidden=!MOX;if(MOX)mc.href=MOX;
 document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('on',F[b.dataset.t].has(b.dataset.v)||F[b.dataset.t].has(+b.dataset.v)));
@@ -142,7 +151,7 @@ function boot(){const cm=C.filter(c=>c.cmd).map(c=>esc(c.n)).join(' + '),idn=(R.
 $('#app').innerHTML=`<header><div><h1>${esc(R.deck_name)}</h1><div class=sub>${[...idn].map(k=>`<i class=m style='background:${COL[k]};font-size:1.1em'>${k}</i>`).join('')}<span>${cm}</span></div></div>
 <div class=sub><span class=chip>list v${R.list_version}</span>${R.cards_as_of?`<span class=chip title='Oldest card data in this deck. Legality is only as current as this.'>cards as of ${esc(R.cards_as_of.slice(0,10))}</span>`:''}<span class=chip id=count></span><a class=chip id=moxchip target=_blank rel=noopener>Moxfield ↗</a><button class=chip id=share title='Copy the link to this page'>Copy link</button></div></header>
 ${R.status==='incomplete'?`<div class=banner>${esc(R.note||'Some cards are unknown.')}${R.snapshot?` Numbers on the left are from list v${R.snapshot.list_version}, computed ${esc(R.snapshot.computed_at.slice(0,10))}.`:''}</div>`:''}
-${side()}<main><div class=statline><span id=sumline></span><div class=seg>${['all','owned','proxy','missing'].map(s=>`<button data-s=${s}>${s[0].toUpperCase()+s.slice(1)}</button>`).join('')}</div><button class=btn id=copylist hidden>Copy list</button></div>
+${side()}<main><div class=statline><span id=sumline></span><span id=misstot hidden></span><div class=seg>${['all','owned','proxy','missing'].map(s=>`<button data-s=${s}>${s[0].toUpperCase()+s.slice(1)}</button>`).join('')}</div><button class=btn id=copylist hidden>Copy list</button></div><div class=pnote id=pnote hidden></div>
 <div class=tabs><button class='tab on' data-v=cat>Categories</button><button class=tab data-v=all>Whole deck</button><button class=tab data-v=list>List</button></div><div id=cards></div></main>`;
 $('#moxin').value=MOX;
 $('#q').oninput=e=>{F.q=e.target.value.trim().toLowerCase();render()};$('#grp').onchange=e=>{F.grp=e.target.value;render()};
@@ -172,7 +181,7 @@ drag.el.style.setProperty('--dx',dx+'px');drag.el.style.setProperty('--dy',dy+'p
 const k=drag.el.querySelector('.card');k.style.setProperty('--ry',Math.max(-18,Math.min(18,e.movementX*1.6))+'deg');k.style.setProperty('--rx',Math.max(-14,Math.min(14,-e.movementY*1.2))+'deg');tilt(k,e);return}
 const k=e.target.closest&&e.target.closest('.cell:not(.unk) .card');if(k)tilt(k,e)});
 document.addEventListener('pointerout',e=>{const k=e.target.closest&&e.target.closest('.card');if(k&&!drag)flat(k)});
-document.addEventListener('pointerdown',e=>{const el=e.target.closest('#cards .cell:not(.unk)');if(!el||e.button)return;
+document.addEventListener('pointerdown',e=>{const el=e.target.closest('#cards .cell:not(.unk)');if(!el||e.button||e.target.closest('a'))return;
 const d=drag={el,x:e.clientX,y:e.clientY,lift:false,moved:false,t:0};
 if(e.pointerType!=='touch')d.t=setTimeout(()=>{if(drag===d&&!d.moved){d.lift=true;el.classList.add('drag');el.style.zIndex=++z}},300)});
 document.addEventListener('pointercancel',()=>{if(drag){drop(drag);drag=null}});
@@ -185,16 +194,16 @@ if(d>0){const s=['o','p','m'].find(x=>x!==k&&cur[x]>0);if(!s)return;cur[s]--;cur
 send({cards:[{name:e.name,owned:cur.o,proxy:cur.p,missing:cur.m}]})}
 function copyText(t){let ok=false;const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;opacity:0';document.body.appendChild(a);a.select();try{ok=document.execCommand('copy')}catch(_){}a.remove();if(!ok&&navigator.clipboard)navigator.clipboard.writeText(t).then(()=>{ok=true},()=>{});return ok}
 const stp=(c,k)=>{const e=ent(c),v={o:e.owned,p:e.proxy,m:e.missing}[k];return `<td><span class='stp${v?'':' z'}'><button data-b=${c.e} data-k=${k} data-d=-1 title='Move one copy out'>−</button><span>${v}</span><button data-b=${c.e} data-k=${k} data-d=1 title='Move one copy in'>+</button></span></td>`};
-function listHtml(){const rows=shown.map(c=>{const e=ent(c);return `<tr><td><input type=checkbox data-sel=${c.i}${sel.has(c.i)?' checked':''}></td><td class=n>${e.qty}</td><td><a class=nm href='${esc(sc(c.n))}' target=_blank rel=noopener>${esc(e.name)}</a>${c.cmd?' <span class=chip style=color:var(--gold)>Commander</span>':''}</td><td>${esc(c.t)}</td><td class=n>${c.k==='Land'?'–':c.mv}</td>${['o','p','m'].map(k=>stp(c,k)).join('')}</tr>`}).join('');
+function listHtml(){const rows=shown.map(c=>{const e=ent(c);return `<tr><td><input type=checkbox data-sel=${c.i}${sel.has(c.i)?' checked':''}></td><td class=n>${e.qty}</td><td><a class=nm href='${esc(sc(c.n))}' target=_blank rel=noopener>${esc(e.name)}</a>${c.cmd?' <span class=chip style=color:var(--gold)>Commander</span>':''}</td><td>${esc(c.t)}</td><td class=n>${c.k==='Land'?'–':c.mv}</td><td class=n>${e.price_usd?`<a class=pl href='${esc(buy(c))}' target=_blank rel=noopener>$${esc(e.price_usd)}</a>`:''}</td>${['o','p','m'].map(k=>stp(c,k)).join('')}</tr>`}).join('');
 const n=shown.filter(c=>sel.has(c.i)).length;
 return `<div class=lerr>${esc(lerr)}</div><div class=lbar><button class=btn id=selall>Select all shown</button><span>Mark selected:</span><button class=btn data-mark=owned>Owned</button><button class=btn data-mark=proxy>Proxy</button><button class=btn data-mark=missing>Missing</button><span class=chip>${n} selected</span></div>
-<table class=lt><thead><tr><th></th><th>Qty</th><th>Name</th><th>Type</th><th>MV</th><th>Owned</th><th>Proxy</th><th>Missing</th></tr></thead><tbody>${rows||'<tr><td colspan=8 class=empty>No cards match these filters.</td></tr>'}</tbody></table>`}
+<table class=lt><thead><tr><th></th><th>Qty</th><th>Name</th><th>Type</th><th>MV</th><th>Price</th><th>Owned</th><th>Proxy</th><th>Missing</th></tr></thead><tbody>${rows||'<tr><td colspan=9class=empty>No cards match these filters.</td></tr>'}</tbody></table>`}
 let cur=0,back=false;
 function open(i){if(i<0)return;cur=i;back=false;paint();$('#mod').classList.add('open');document.documentElement.classList.add('lock')}
 function paint(){const c=shown[cur],img=back?c.back:c.img;
 $('#modin').innerHTML=`<div class=big><div class=card data-r='${esc(c.r)}' id=mc style='cursor:default'><div class=face><b>${esc(c.n)}</b><span>${cost(c.cost)}</span><em>${esc(c.t)}</em><p>${esc(c.tx)}</p></div>${img?`<img src='${esc(img)}' alt='${esc(c.n)}' onerror='this.remove()'>`:''}<div class=foil></div><div class=glare></div></div></div>
 <div class=info><h2><a class=nm href='${esc(sc(c.n))}' target=_blank rel=noopener title='Open on Scryfall'>${esc(c.n)}</a></h2><div>${cost(c.cost)}</div><div>${esc(c.t)}</div><div class=tx>${esc(c.tx)}</div>
-<div class=row><span class=chip>×${c.q}</span>${po(c)?`<span class=chip style=color:#9ec5ff>proxy ×${po(c)}</span>`:''}${mi(c)?`<span class=chip style=color:#ff9d8a>missing ×${mi(c)}</span>`:''}${c.cmd?'<span class=chip style=color:var(--gold)>Commander</span>':''}<span class=chip>${esc(c.r)} · ${esc(c.s.toUpperCase())}</span><span class=chip>MV ${c.mv}</span></div>
+<div class=row><span class=chip>×${c.q}</span>${po(c)?`<span class=chip style=color:#9ec5ff>proxy ×${po(c)}</span>`:''}${mi(c)?`<span class=chip style=color:#ff9d8a>missing ×${mi(c)}</span>`:''}${c.cmd?'<span class=chip style=color:var(--gold)>Commander</span>':''}<span class=chip>${esc(c.r)} · ${esc(c.s.toUpperCase())}</span><span class=chip>MV ${c.mv}</span>${ent(c).price_usd?`<a class=chip href='${esc(buy(c))}' target=_blank rel=noopener style=color:#bfe9c9>$${esc(ent(c).price_usd)} · buy</a>`:''}</div>
 <div class=row>${c.back?`<button class=btn id=flip>Flip face</button>`:''}<button class=btn id=prev>←</button><button class=btn id=next>→</button><button class=btn id=close>Close</button></div></div>`;
 const m=$('#mc');m.onpointerdown=e=>{try{m.setPointerCapture(e.pointerId)}catch(_){}tilt(m,e)};m.onpointermove=e=>tilt(m,e);m.onpointerleave=()=>flat(m);m.onpointerup=m.onpointercancel=()=>flat(m);$('#close').onclick=shut;$('#prev').onclick=()=>step(-1);$('#next').onclick=()=>step(1);const f=$('#flip');if(f)f.onclick=()=>{back=!back;paint()}}
 function askDelete(){const n=C.reduce((a,c)=>a+c.q,0);$('#modin').innerHTML=`<div class=ask><h2>Delete this deck?</h2><div>${esc(R.deck_name)}</div><div style='color:#9aa0c0'>${n} cards. The saved list and its snapshot are removed and this page stops working. Card data stays cached.</div><div class=err id=derr></div><div class=row><button class=btn id=dno>Keep it</button><button class='btn danger' id=dyes>Delete deck</button></div></div>`;

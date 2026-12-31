@@ -18,7 +18,7 @@ It speaks two tool protocols on one port, with the same eight tools in both: **U
 | Tool | Arguments | Answers |
 |---|---|---|
 | `save_deck` | `decklist`, optional `name`, `deck_id`, `statuses`, `moxfield_url` | `deck_id`, curve, colors, lands and commander legality, plus `status_summary` and `statuses_changed`. With `deck_id` it replaces that deck's list (new list version, new snapshot) |
-| `get_deck` | `deck_id`, optional `only` (`owned`, `proxy` or `missing`) | every card with `qty`, `commander`, `owned`, `proxy`, `missing`, a `summary`, the Moxfield link; with `only=proxy` or `missing` also `text`, one `qty name` line per card (no Scryfall access) |
+| `get_deck` | `deck_id`, optional `only` (`owned`, `proxy` or `missing`) | every card with `qty`, `commander`, `owned`, `proxy`, `missing`, a `summary` (with `missing_total_usd`, `missing_unpriced`, `prices_as_of`), per-card `price_usd` and `buy_url`, the Moxfield link; with `only=proxy` or `missing` also `text`, one `qty name` line per card. Prices older than 24 h are refreshed from Scryfall first (old ones are kept, with `prices_error`, if Scryfall fails) |
 | `set_status` | `deck_id`, optional `set` + `names`, optional `cards` | changes which copies are owned, proxies or missing; the list and `list_version` do not change |
 | `get_curve` | `deck_id` | mana value counts of nonland cards, average mana value |
 | `get_colors` | `deck_id` | color pips, hybrid/Phyrexian buckets, color identity per color, commander identity, off-identity cards |
@@ -94,6 +94,10 @@ and runs the same code as `set_status`); errors show inline. The side panel has 
 clears it) and a *Copy for Moxfield* button that copies the decklist (a Commander section, then `qty name` lines) and opens the saved Moxfield link, or
 moxfield.com when there is none. Marduk makes no calls to Moxfield.
 
+Prices: each card image has a price chip (top right) and the List tab a Price column, both linking to the TCGplayer purchase link Scryfall gives (or the
+Scryfall page when it has none); no chip when Scryfall has no USD price. With the Missing filter on, the summary shows the missing total (price x missing
+copies) and how many missing cards have no price. A note says prices are for Scryfall's default printing of the name, not the printing you own, with their date.
+
 Deleting a deck is the person's action: the page's *Delete deck…* button opens a confirm dialog and then calls `POST /decks/<id>/delete` (it needs
 the `X-Marduk: delete` header, which a cross-site form post can't send). The agent's `delete_deck` tool only describes the deck. Cards stay cached.
 Anyone who can open a deck page can delete that deck.
@@ -113,6 +117,8 @@ The tools write (`save_deck` replaces decks), so who may reach that port is the 
 ## How it behaves
 
 - Scryfall `POST /cards/collection`, up to 75 cards per request, 100 ms between requests, `User-Agent` and `Accept` set.
+- Every fetch also stores the card's USD price (`prices` table). When a deck is read (get_deck, the deck page), prices missing or older than 24 h are asked for again in
+  the same batched collection call; if Scryfall fails the old price is kept and dated (`prices_as_of`, `prices_error`).
 - Only cards not in the cache are fetched. A cached card older than 30 days is fetched again the next time a deck using it is asked about (best
   effort: if Scryfall can't be reached the old copy is used, `cards_as_of` shows its age and the reply says so).
 - No queue. A card that can't be fetched is `not_fetched` and tried again on the next request. A name Scryfall doesn't know is `not_found`.
@@ -125,7 +131,7 @@ The tools write (`save_deck` replaces decks), so who may reach that port is the 
 
 ## Tests
 
-`blood test`: 30 unit tests, all in memory (a stubbed HTTP client stands in for Scryfall, SQLite runs in memory). `NOTES.md` is a friction log of
+`blood test`: 49 unit tests, all in memory (a stubbed HTTP client stands in for Scryfall, SQLite runs in memory). `NOTES.md` is a friction log of
 Blood 0.0.23 surprises met while building this.
 
 ## License

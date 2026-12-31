@@ -26,6 +26,9 @@ pub struct ViewData {
     pub cards: Vec<ViewCard>
     pub entries: Vec<StatusEntry>
     pub moxfield_url: str
+    /// The oldest price date among the deck's cards (empty when none is priced), and why newer prices could not be had (empty when they could).
+    pub prices_as_of: str
+    pub prices_error: str
 }
 
 priv fn html_escape(s: str) -> str {
@@ -50,8 +53,11 @@ pub fn deck_view(deck_id: str) -> str needs { sql.Db, http.Client, std.sys.Clock
     }
     let r = analyze(row.clone(), Want.All, true)?
     let parsed = parse_decklist(row.list_text)
+    // Cards just fetched by `analyze` already have fresh prices; older prices are asked for again here.
+    let price_err = refresh_prices(parsed.entries.clone())?
     let keys: Vec<str> = parsed.entries.map { e => e.key.clone() }
-    let cards = cards_get(keys)?
+    let cards = cards_get(keys.clone())?
+    let prices = prices_get(keys)?
     let out: Vec<ViewCard> = []
     let adjusted: Vec<str> = []
     let items = items_for(parsed.entries.clone(), status_rows(row.id)?, mut adjusted)
@@ -68,5 +74,9 @@ pub fn deck_view(deck_id: str) -> str needs { sql.Db, http.Client, std.sys.Clock
             })
         }
     }
-    render_page(ViewData { reply: r, cards: out, entries: entries_of(items), moxfield_url: row.moxfield_url.clone() })
+    let ps = priced_summary(items.clone(), prices.clone())
+    render_page(ViewData {
+        reply: r, cards: out, entries: entries_of(items, prices), moxfield_url: row.moxfield_url.clone(),
+        prices_as_of: ps.prices_as_of.clone() ?? "", prices_error: price_err.clone() ?? "",
+    })
 }

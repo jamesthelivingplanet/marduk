@@ -1,0 +1,132 @@
+namespace marduk
+
+priv fn pr_failed() -> Rejected { Rejected { status: 0, error: "x", message: "x" } }
+
+priv fn pr_entry(d: DeckStatus, name: str) -> StatusEntry {
+    for e in d.entries {
+        if e.name == name { return e.clone() }
+    }
+    d.entries[0].clone()
+}
+
+test "every Scryfall fetch stores the card's prices and buy link; a card without a price gets an empty one" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let p = prices_get(["sol ring", "relentless rats", "delver of secrets", "nope"])?
+        assert p.len() == 3
+        assert p.get("sol ring")?.usd == "1.50"
+        assert p.get("sol ring")?.usd_foil == "4.00"
+        assert p.get("sol ring")?.buy_url == "https://tcg.example/sol-ring"
+        assert p.get("relentless rats")?.usd == "0.25"
+        assert p.get("relentless rats")?.buy_url == ""
+        assert p.get("delver of secrets")?.usd == ""
+    }
+}
+
+test "get_deck has per-card price_usd and buy_url, and the missing total with the unpriced count" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let before = deck_status("fire-ice", .None)?
+        assert before.summary.missing_total_usd == "0.00"
+        assert before.summary.missing_unpriced == 0
+        assert before.summary.prices_as_of.is_some()
+        let _ = set_status("fire-ice", .None, [], [st_card("Sol Ring", 0, 0, 1), st_card("Relentless Rats", 0, 0, 2), st_card("Delver of Secrets", 0, 0, 1)])?
+        let d = deck_status("fire-ice", .Some("missing"))?
+        assert d.summary.missing == 4
+        assert d.summary.missing_total_usd == "2.00"
+        assert d.summary.missing_unpriced == 1
+        assert d.entries.len() == 3
+        assert pr_entry(d.clone(), "Sol Ring").price_usd == .Some("1.50")
+        assert pr_entry(d.clone(), "Sol Ring").buy_url == .Some("https://tcg.example/sol-ring")
+        assert pr_entry(d.clone(), "Relentless Rats").price_usd == .Some("0.25")
+        assert pr_entry(d.clone(), "Relentless Rats").buy_url.is_none()
+        assert pr_entry(d.clone(), "Delver of Secrets").price_usd.is_none()
+        assert d.prices_note.contains("default printing")
+        assert d.prices_error.is_none()
+        assert std.json.encode(d.clone()).contains("\"missing_total_usd\":\"2.00\"")
+        assert std.json.encode(pr_entry(d, "Delver of Secrets")).contains("price_usd") == false
+        // the price changes nothing about the list
+        assert deck_status("fire-ice", .None)?.list_version == 1
+    }
+}
+
+test "prices older than 24 hours are fetched again in one batched call; fresh ones are not" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        assert http.ClientStubCtrl.request_count() == 1
+        // fresh: no new request
+        let _ = deck_status("fire-ice", .None)?
+        assert http.ClientStubCtrl.request_count() == 1
+        let _ = sql"UPDATE prices SET fetched_at = fetched_at - 90000".exec()?
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE.replace("\"usd\":\"1.50\"", "\"usd\":\"2.25\""))
+        let d = deck_status("fire-ice", .None)?
+        assert http.ClientStubCtrl.request_count() == 2
+        assert pr_entry(d.clone(), "Sol Ring").price_usd == .Some("2.25")
+        assert d.prices_error.is_none()
+        let _ = deck_status("fire-ice", .None)?
+        assert http.ClientStubCtrl.request_count() == 2
+        // the deck page does the same on load
+        let _ = sql"UPDATE prices SET fetched_at = fetched_at - 90000".exec()?
+        let page = deck_view("fire-ice")?
+        assert http.ClientStubCtrl.request_count() == 3
+        assert page.contains("\"price_usd\":\"2.25\"")
+    }
+}
+
+test "if Scryfall fails, the old price is kept with its date and the error is reported" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let first = deck_status("fire-ice", .None)?
+        let _ = sql"UPDATE prices SET fetched_at = fetched_at - 90000".exec()?
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/cards/collection", 503, "down")
+        let d = deck_status("fire-ice", .None)?
+        assert http.ClientStubCtrl.request_count() == 2
+        assert d.prices_error.is_some()
+        assert pr_entry(d.clone(), "Sol Ring").price_usd == .Some("1.50")
+        assert d.summary.prices_as_of.is_some()
+        assert d.summary.prices_as_of != first.summary.prices_as_of
+        let page = deck_view("fire-ice")?
+        assert page.contains("\"price_usd\":\"1.50\"")
+        assert page.contains("\"prices_error\":\"scryfall answered status 503\"")
+        // the row was not touched by the failed refresh
+        assert prices_get(["sol ring"])?.get("sol ring")?.usd == "1.50"
+    }
+}
+
+test "price text becomes cents and dollars" {
+    assert cents_of("1.50") == .Some(150)
+    assert cents_of("1") == .Some(100)
+    assert cents_of("0.5") == .Some(50)
+    assert cents_of("12.34") == .Some(1234)
+    assert cents_of("") == .None
+    assert cents_of("abc") == .None
+    assert cents_of("1.2.3") == .None
+    assert dollars(0) == "0.00"
+    assert dollars(205) == "2.05"
+    assert dollars(1234) == "12.34"
+}
+
+test "the page shows price chips, a price column and the missing total with its unpriced count" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let page = deck_view("fire-ice")?
+        assert page.contains("a.prc")
+        assert page.contains("<th>Price</th>")
+        assert page.contains("Missing total")
+        assert page.contains("no price")
+        assert page.contains("default printing")
+        assert page.contains("\"buy_url\":\"https://tcg.example/sol-ring\"")
+    }
+}
