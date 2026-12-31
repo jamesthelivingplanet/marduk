@@ -26,6 +26,9 @@ pub struct ViewData {
     pub cards: Vec<ViewCard>
     pub entries: Vec<StatusEntry>
     pub moxfield_url: str
+    pub owner: str
+    /// Every owner among the saved decks, for the owner field's suggestions.
+    pub owners: Vec<str>
     /// The oldest price date among the deck's cards (empty when none is priced), and why newer prices could not be had (empty when they could).
     pub prices_as_of: str
     pub prices_error: str
@@ -76,7 +79,17 @@ pub fn deck_view(deck_id: str) -> str needs { sql.Db, http.Client, std.sys.Clock
     }
     let ps = priced_summary(items.clone(), prices.clone())
     render_page(ViewData {
-        reply: r, cards: out, entries: entries_of(items, prices), moxfield_url: row.moxfield_url.clone(),
+        reply: r, cards: out, entries: entries_of(items, prices), moxfield_url: row.moxfield_url.clone(), owner: row.owner.clone(), owners: all_owners()?,
         prices_as_of: ps.prices_as_of.clone() ?? "", prices_error: price_err.clone() ?? "",
     })
+}
+
+/// The distinct owners of the saved decks, sorted.
+priv fn all_owners() -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<str> = []
+    for d in deck_list()? {
+        if !out.contains(d.owner) { out.push(d.owner.clone()) }
+    }
+    out.sort()
+    out
 }

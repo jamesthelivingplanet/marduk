@@ -67,6 +67,7 @@ pub struct DeckStatus {
     pub list_version: i64
     pub view_url: str
     pub moxfield_url: str
+    pub owner: str
     pub summary: PricedSummary
     pub entries: Vec<StatusEntry>
     /// With `only` = proxy or missing: one `qty name` line per card, using that status's count.
@@ -433,7 +434,7 @@ pub fn deck_status_cached(deck_id: str, only: Option<str>, prices_error: Option<
     let text: Option<str> = if which == "proxy" || which == "missing" { .Some(std.text.join(lines, "\n")) } else { .None }
     DeckStatus {
         deck_id: deck.id.clone(), deck_name: deck.name.clone(), list_version: deck.version, view_url: "${status_base()?}/decks/${deck.id}",
-        moxfield_url: deck.moxfield_url.clone(), summary: priced_summary(items, prices), entries: shown, text: text,
+        moxfield_url: deck.moxfield_url.clone(), owner: deck.owner.clone(), summary: priced_summary(items, prices), entries: shown, text: text,
         prices_note: PRICES_NOTE, prices_error: prices_error.clone(),
     }
 }
@@ -460,4 +461,26 @@ pub fn set_moxfield(deck_id: str, url: str) -> str needs { sql.Db } fails { sql.
     check_moxfield(url)?
     deck_set_moxfield(deck.id.clone(), url)?
     url.clone()
+}
+
+/// Checks an owner name: 1 to 40 characters once trimmed, no control characters and none of < > " ' &. Returns the trimmed name.
+pub fn check_owner(raw: str) -> str fails { Rejected } {
+    let o = raw.trim()
+    let bad = o.is_empty() || o.len() > 40
+    for i in 0..o.len() {
+        let b = o.byte(i)
+        if b < 32 || b == 127 || b == 60 || b == 62 || b == 34 || b == 39 || b == 38 { bad = true }
+    }
+    if bad {
+        fail bad_status("invalid_owner", "owner must be 1 to 40 characters, with no control characters and none of < > \" ' &.")
+    }
+    o.clone()
+}
+
+/// Sets a deck's owner. The list, its version and its dates stay as they are.
+pub fn set_owner(deck_id: str, owner: str) -> str needs { sql.Db } fails { sql.Error, Rejected } {
+    let deck = status_deck(deck_id)?
+    let o = check_owner(owner)?
+    deck_set_owner(deck.id.clone(), o.clone())?
+    o
 }

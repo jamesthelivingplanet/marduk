@@ -17,6 +17,8 @@ priv const R_GET_DECK: u32 = 14
 priv const R_SET_STATUS: u32 = 15
 priv const R_PAGE_STATUS: u32 = 16
 priv const R_PAGE_MOXFIELD: u32 = 17
+priv const R_PAGE_OWNER: u32 = 18
+priv const R_GRID: u32 = 19
 
 /// The fields a tool may be given. They arrive as the JSON body, or (when a client sends plain arguments) in the query string.
 @derive(std.Json)
@@ -28,6 +30,7 @@ priv struct Fields {
     set: Option<str>
     names: Option<Vec<str>>
     moxfield_url: Option<str>
+    owner: Option<str>
     statuses: Option<Vec<StatusIn>>
     cards: Option<Vec<StatusIn>>
 }
@@ -46,6 +49,8 @@ pub struct Given {
     pub names: Vec<str>
     /// `Some("")` clears the link; `None` leaves it alone.
     pub moxfield_url: Option<str>
+    /// Empty or `None` keeps the owner.
+    pub owner: Option<str>
     pub statuses: Option<Vec<StatusIn>>
     pub cards: Vec<StatusIn>
 }
@@ -65,13 +70,14 @@ priv fn fill(mut g: Given, f: Fields) {
     if g.set.is_none() { g.set = non_empty(f.set.clone()) }
     if g.names.is_empty() { g.names = f.names.clone() ?? [] }
     if g.moxfield_url.is_none() { g.moxfield_url = f.moxfield_url.clone() }
+    if g.owner.is_none() { g.owner = f.owner.clone() }
     if g.statuses.is_none() { g.statuses = f.statuses.clone() }
     if g.cards.is_empty() { g.cards = f.cards.clone() ?? [] }
 }
 
 /// The tool arguments in a JSON text: flat fields, or nested under `body`.
 pub fn given_from_body(body: str) -> Given {
-    let g = Given { deck_id: .None, name: .None, decklist: .None, only: .None, set: .None, names: [], moxfield_url: .None, statuses: .None, cards: [] }
+    let g = Given { deck_id: .None, name: .None, decklist: .None, only: .None, set: .None, names: [], moxfield_url: .None, owner: .None, statuses: .None, cards: [] }
     if !body.trim().is_empty() {
         if (try std.json.decode<Fields>(body)) is .Ok(f) { fill(mut g, f) }
         if (try std.json.decode<Wrapped>(body)) is .Ok(w) {
@@ -113,6 +119,7 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/utcp", R_MANUAL)?
         b.add(.Get, "/healthz", R_HEALTH)?
+        b.add(.Get, "/decks", R_GRID)?
         b.add(.Get, "/decks/{id}", R_VIEW)?
         b.add(.Post, "/tools/save_deck", R_SAVE)?
         b.add(.Post, "/tools/get_curve", R_CURVE)?
@@ -125,6 +132,7 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
         b.add(.Post, "/decks/{id}/delete", R_REMOVE)?
         b.add(.Post, "/decks/{id}/status", R_PAGE_STATUS)?
         b.add(.Post, "/decks/{id}/moxfield", R_PAGE_MOXFIELD)?
+        b.add(.Post, "/decks/{id}/owner", R_PAGE_OWNER)?
         b.add(.Post, "/mcp", R_MCP)?
         b.add(.Get, "/mcp", R_MCP_OTHER)?
         b.add(.Delete, "/mcp", R_MCP_DELETE)?
@@ -155,7 +163,7 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
                 let .Some(list) = g.decklist.clone() else {
                     return problem(400, "missing_decklist", "save_deck needs `decklist`: the whole list, one `1 Card Name` per line, with the commander marked.")
                 }
-                try { http.Response.json(200, save_deck(list, g.name.clone(), g.deck_id.clone(), g.statuses.clone(), g.moxfield_url.clone())?) } catch {
+                try { http.Response.json(200, save_deck(list, g.name.clone(), g.deck_id.clone(), g.statuses.clone(), g.moxfield_url.clone(), g.owner.clone())?) } catch {
                     Rejected { status, error, message } => problem(status, error, message),
                     e => problem(500, "storage", "The deck database failed: $e"),
                 }
@@ -229,6 +237,29 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
                 } catch {
                     Rejected { status, error, message } => problem(status, error, message),
                     e => problem(500, "storage", "The deck database failed: $e"),
+                }
+            },
+            R_PAGE_OWNER => {
+                if (req.header("x-marduk") ?? "") != "status" {
+                    return problem(403, "forbidden", "The owner is changed from the deck page, or with save_deck.")
+                }
+                let g = read_args(req)
+                let id = req.param(0) ?? ""
+                try {
+                    let _ = set_owner(id.clone(), g.owner.clone() ?? "")?
+                    http.Response.json(200, deck_status_cached(id, .None, .None)?)
+                } catch {
+                    Rejected { status, error, message } => problem(status, error, message),
+                    e => problem(500, "storage", "The deck database failed: $e"),
+                }
+            },
+            R_GRID => {
+                try {
+                    http.Response.text(200, decks_grid()?)
+                        .with_content_type("text/html; charset=utf-8")
+                        .with_header("Content-Security-Policy", "default-src 'none'; img-src https://cards.scryfall.io data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+                } catch {
+                    e => http.Response.text(500, "The deck database failed: $e"),
                 }
             },
             R_MCP => run_mcp(req),

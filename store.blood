@@ -9,6 +9,8 @@ pub struct DeckRow {
     pub created_at: i64
     pub updated_at: i64
     pub moxfield_url: str
+    /// Who the deck belongs to: plain text, no accounts.
+    pub owner: str
 }
 
 @derive(sql.Row)
@@ -32,11 +34,16 @@ pub struct Price {
 
 /// Creates the tables if they are missing. The card table is shared by every deck.
 pub fn init_store() needs { sql.Db } fails { sql.Error } {
-    sql.exec_script("CREATE TABLE IF NOT EXISTS cards(key TEXT PRIMARY KEY, name TEXT NOT NULL, mana_value REAL NOT NULL, pip_cost TEXT NOT NULL, type_line TEXT NOT NULL, layout TEXT NOT NULL, color_identity TEXT NOT NULL, commander_legality TEXT NOT NULL, land TEXT NOT NULL, any_number INTEGER NOT NULL, fetched_at INTEGER NOT NULL, image_uri TEXT NOT NULL, back_image_uri TEXT NOT NULL, oracle_text TEXT NOT NULL, rarity TEXT NOT NULL, set_code TEXT NOT NULL); CREATE TABLE IF NOT EXISTS decks(id TEXT PRIMARY KEY, name TEXT NOT NULL, version INTEGER NOT NULL, list_text TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, moxfield_url TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS snapshots(deck_id TEXT PRIMARY KEY, list_version INTEGER NOT NULL, computed_at INTEGER NOT NULL, as_of INTEGER NOT NULL, stats_json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS card_status(deck_id TEXT NOT NULL, card_key TEXT NOT NULL, proxy INTEGER NOT NULL, missing INTEGER NOT NULL, PRIMARY KEY(deck_id, card_key)); CREATE TABLE IF NOT EXISTS prices(card_key TEXT PRIMARY KEY, usd TEXT, usd_foil TEXT, buy_url TEXT, fetched_at INTEGER)")?
+    sql.exec_script("CREATE TABLE IF NOT EXISTS cards(key TEXT PRIMARY KEY, name TEXT NOT NULL, mana_value REAL NOT NULL, pip_cost TEXT NOT NULL, type_line TEXT NOT NULL, layout TEXT NOT NULL, color_identity TEXT NOT NULL, commander_legality TEXT NOT NULL, land TEXT NOT NULL, any_number INTEGER NOT NULL, fetched_at INTEGER NOT NULL, image_uri TEXT NOT NULL, back_image_uri TEXT NOT NULL, oracle_text TEXT NOT NULL, rarity TEXT NOT NULL, set_code TEXT NOT NULL); CREATE TABLE IF NOT EXISTS decks(id TEXT PRIMARY KEY, name TEXT NOT NULL, version INTEGER NOT NULL, list_text TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, moxfield_url TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT 'James'); CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS snapshots(deck_id TEXT PRIMARY KEY, list_version INTEGER NOT NULL, computed_at INTEGER NOT NULL, as_of INTEGER NOT NULL, stats_json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS card_status(deck_id TEXT NOT NULL, card_key TEXT NOT NULL, proxy INTEGER NOT NULL, missing INTEGER NOT NULL, PRIMARY KEY(deck_id, card_key)); CREATE TABLE IF NOT EXISTS prices(card_key TEXT PRIMARY KEY, usd TEXT, usd_foil TEXT, buy_url TEXT, fetched_at INTEGER)")?
     // Decks saved before the Moxfield link existed get the column once: if reading it fails, it is not there yet.
     let has = try sql"SELECT moxfield_url FROM decks LIMIT 1".scalar_opt<str>()
     if has.is_err() {
         let _ = sql"ALTER TABLE decks ADD COLUMN moxfield_url TEXT NOT NULL DEFAULT ''".exec()?
+    }
+    // Likewise the owner: decks saved before it existed become James's.
+    let has_owner = try sql"SELECT owner FROM decks LIMIT 1".scalar_opt<str>()
+    if has_owner.is_err() {
+        let _ = sql"ALTER TABLE decks ADD COLUMN owner TEXT NOT NULL DEFAULT 'James'".exec()?
     }
 }
 
@@ -67,7 +74,7 @@ pub fn price_put(p: Price) needs { sql.Db } fails { sql.Error } {
 }
 
 pub fn deck_get(id: str) -> Option<DeckRow> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, name, version, list_text, created_at, updated_at, moxfield_url FROM decks WHERE id = $id".query_opt<DeckRow>()?
+    sql"SELECT id, name, version, list_text, created_at, updated_at, moxfield_url, owner FROM decks WHERE id = $id".query_opt<DeckRow>()?
 }
 
 /// Removes a deck, its snapshot and its card statuses. The cards stay in the cache: they are shared by every deck.
@@ -78,7 +85,7 @@ pub fn deck_delete(id: str) needs { sql.Db } fails { sql.Error } {
 }
 
 pub fn deck_list() -> Vec<DeckRow> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, name, version, list_text, created_at, updated_at, moxfield_url FROM decks ORDER BY updated_at DESC, id".query_as<DeckRow>()?
+    sql"SELECT id, name, version, list_text, created_at, updated_at, moxfield_url, owner FROM decks ORDER BY updated_at DESC, id".query_as<DeckRow>()?
 }
 
 /// Saves a list. A new id starts at version 1; an unchanged list keeps its version; a changed list bumps it.
@@ -96,6 +103,10 @@ pub fn deck_put(id: str, name: str, list_text: str, now: i64) -> DeckRow needs {
         },
     }
     deck_get(id)? ?? fail sql.Error.NotFound
+}
+
+pub fn deck_set_owner(id: str, owner: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE decks SET owner = $owner WHERE id = $id".exec()?
 }
 
 pub fn meta_get(key: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
@@ -168,5 +179,19 @@ test "meta values are set, replaced and removed" {
         assert meta_get("public_url")? == .Some("https://b")
         meta_set("public_url", .None)?
         assert meta_get("public_url")?.is_none()
+    }
+}
+
+test "decks saved before owners existed get the column once and become James's" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        sql.exec_script("CREATE TABLE decks(id TEXT PRIMARY KEY, name TEXT NOT NULL, version INTEGER NOT NULL, list_text TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, moxfield_url TEXT NOT NULL DEFAULT ''); INSERT INTO decks(id, name, version, list_text, created_at, updated_at) VALUES('old', 'Old', 1, '1 A', 1, 1)")?
+        init_store()?
+        init_store()?
+        let old = deck_get("old")? ?? fail sql.Error.NotFound
+        assert old.owner == "James" && old.version == 1
+        assert deck_put("new", "New", "1 A", 2)?.owner == "James"
+        deck_set_owner("new", "Sage")?
+        assert deck_put("new", "New", "1 A", 3)?.owner == "Sage"
+        assert deck_put("new", "New", "1 A\n1 B", 4)?.owner == "Sage"
     }
 }

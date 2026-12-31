@@ -106,16 +106,16 @@ test "statuses never touch the list, its version or its dates" {
         let after = deck_get("fire-ice")? ?? fail st_failed()
         assert after.list_text == before.list_text && after.version == 1 && after.updated_at == 77
         // sending the same list again with statuses and a Moxfield link keeps the version
-        let r = save_deck(LIST, .None, .Some("fire-ice"), .Some([st_card("Sol Ring", 0, 1, 0)]), .Some("https://moxfield.com/decks/abc"))?
+        let r = save_deck(LIST, .None, .Some("fire-ice"), .Some([st_card("Sol Ring", 0, 1, 0)]), .Some("https://moxfield.com/decks/abc"), .None)?
         assert r.list_version == 1
         assert (r.saved ?? fail st_failed()).list_changed == false
         assert (r.statuses_changed ?? 0) == 1
         assert deck_get("fire-ice")?.unwrap_or(after.clone()).updated_at == 77
         assert deck_status("fire-ice", .None)?.moxfield_url == "https://moxfield.com/decks/abc"
         // an empty string clears the link; leaving it out keeps it
-        let _ = save_deck(LIST, .None, .Some("fire-ice"), .None, .None)?
+        let _ = save_deck(LIST, .None, .Some("fire-ice"), .None, .None, .None)?
         assert deck_status("fire-ice", .None)?.moxfield_url != ""
-        let _ = save_deck(LIST, .None, .Some("fire-ice"), .None, .Some(""))?
+        let _ = save_deck(LIST, .None, .Some("fire-ice"), .None, .Some(""), .None)?
         assert deck_status("fire-ice", .None)?.moxfield_url == ""
     }
 }
@@ -284,6 +284,6 @@ priv fn st_fails_get(deck_id: str, only: Option<str>) -> bool needs { sql.Db, ht
 }
 
 priv fn st_fails_save(list: str, name: Option<str>, id: Option<str>, statuses: Option<Vec<StatusIn>>, mox: Option<str>) -> bool needs { sql.Db, http.Client, std.sys.Clock } {
-    let r: Option<Reply> = try save_deck(list, name, id, statuses, mox)
+    let r: Option<Reply> = try save_deck(list, name, id, statuses, mox, .None)
     r.is_none()
 }

@@ -82,7 +82,7 @@ priv fn tool_result(name: str, args: str) -> mcp.Tool.Result needs { sql.Db, htt
         let .Some(list) = g.decklist.clone() else {
             return failed("missing_decklist", "save_deck needs `decklist`: the whole list, one `1 Card Name` per line, with the commander marked.")
         }
-        try { mcp.Tool.Result.text(std.json.encode(save_deck(list, g.name.clone(), g.deck_id.clone(), g.statuses.clone(), g.moxfield_url.clone())?)) } catch {
+        try { mcp.Tool.Result.text(std.json.encode(save_deck(list, g.name.clone(), g.deck_id.clone(), g.statuses.clone(), g.moxfield_url.clone(), g.owner.clone())?)) } catch {
             Rejected { error, message, .. } => failed(error, message),
             e => failed("storage", "The deck database failed: $e"),
         }

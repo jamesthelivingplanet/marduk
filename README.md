@@ -17,13 +17,13 @@ It speaks two tool protocols on one port, with the same eight tools in both: **U
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `save_deck` | `decklist`, optional `name`, `deck_id`, `statuses`, `moxfield_url` | `deck_id`, curve, colors, lands and commander legality, plus `status_summary` and `statuses_changed`. With `deck_id` it replaces that deck's list (new list version, new snapshot) |
-| `get_deck` | `deck_id`, optional `only` (`owned`, `proxy` or `missing`) | every card with `qty`, `commander`, `owned`, `proxy`, `missing`, a `summary` (with `missing_total_usd`, `missing_unpriced`, `prices_as_of`), per-card `price_usd` and `buy_url`, the Moxfield link; with `only=proxy` or `missing` also `text`, one `qty name` line per card. Prices older than 24 h are refreshed from Scryfall first (old ones are kept, with `prices_error`, if Scryfall fails) |
+| `save_deck` | `decklist`, optional `name`, `deck_id`, `statuses`, `moxfield_url`, `owner` | `deck_id`, `owner`, curve, colors, lands and commander legality, plus `status_summary` and `statuses_changed`. With `deck_id` it replaces that deck's list (new list version, new snapshot) |
+| `get_deck` | `deck_id`, optional `only` (`owned`, `proxy` or `missing`) | the deck's `owner`, every card with `qty`, `commander`, `owned`, `proxy`, `missing`, a `summary` (with `missing_total_usd`, `missing_unpriced`, `prices_as_of`), per-card `price_usd` and `buy_url`, the Moxfield link; with `only=proxy` or `missing` also `text`, one `qty name` line per card. Prices older than 24 h are refreshed from Scryfall first (old ones are kept, with `prices_error`, if Scryfall fails) |
 | `set_status` | `deck_id`, optional `set` + `names`, optional `cards` | changes which copies are owned, proxies or missing; the list and `list_version` do not change |
 | `get_curve` | `deck_id` | mana value counts of nonland cards, average mana value |
 | `get_colors` | `deck_id` | color pips, hybrid/Phyrexian buckets, color identity per color, commander identity, off-identity cards |
 | `get_lands` | `deck_id` | land count, modal double-faced spell-lands counted apart, basics by name, nonbasics, lands by type line |
-| `list_decks` | none | saved decks, their list version, how many cards are owned, proxy and missing, and last snapshot date (no Scryfall access) |
+| `list_decks` | none | saved decks, their owner, list version, how many cards are owned, proxy and missing, and last snapshot date (no Scryfall access) |
 | `delete_deck` | `deck_id` | **does not delete.** Returns the deck's name, commanders, card count and `view_url`; the agent tells the user to press *Delete deck* on the page |
 
 Every deck reply carries a `view_url`. `save_deck` and `set_status` take their arguments in a `body` object (they are too long for a URL); the other
@@ -40,6 +40,7 @@ card can be named by its front face; the list's own spelling comes back. The com
   `cards: [{name, owned, proxy, missing}]` for an exact split. `set` is applied first, then `cards`.
 - `save_deck` can carry `statuses` (same shape as `cards`) and `moxfield_url` (`https://moxfield.com/decks/...`; an empty string clears it). Sending the
   same list again with only these keeps `list_version`.
+- `save_deck` also takes an optional `owner`: plain text such as a first name, 1 to 40 characters, none of `< > " ' &` and no control characters (anything else is rejected with `invalid_owner`). An empty or omitted `owner` keeps the current one; a new deck starts as `James`. Changing only the owner keeps `list_version`, the list and its dates. There are no accounts: the owner is just a label.
 - Statuses never change the list, its version or its dates. When `save_deck` changes the list, statuses of cards no longer in it are dropped, and if a card
   now has fewer copies than its proxy + missing, `missing` shrinks first, then `proxy`; each change is listed in `saved.status_adjusted`.
 
@@ -97,6 +98,17 @@ moxfield.com when there is none. Marduk makes no calls to Moxfield.
 Prices: each card image has a price chip (top right) and the List tab a Price column, both linking to the TCGplayer purchase link Scryfall gives (or the
 Scryfall page when it has none); no chip when Scryfall has no USD price. With the Missing filter on, the summary shows the missing total (price x missing
 copies) and how many missing cards have no price. A note says prices are for Scryfall's default printing of the name, not the printing you own, with their date.
+
+## Decks grid
+
+`GET /decks` is a page with one tile per saved deck: the commander's card art (from the card data already cached; a plain box when there is none), the
+deck name, color identity pips, an owned / proxy / missing bar with the counts as text (`52 / 0 / 48`), what the missing cards would cost at the stored
+prices (`$147.91 to buy`, plus `2 unpriced` when some missing cards have no price; nothing when nothing is missing) and the owner. A tile links to the
+deck page. The grid reads only the database: no Scryfall request and no price refresh. A filter bar at the top has *All* and one button per owner;
+filtering happens in the browser and nothing is remembered. `/` is not a route (as before); the deck page has a *← Decks* link back to the grid.
+
+The deck page's side panel has an Owner field (`POST /decks/<id>/owner` with `{"owner": "..."}`, header `X-Marduk: status`, same rules as `save_deck`,
+answers with the `get_deck` JSON).
 
 Deleting a deck is the person's action: the page's *Delete deck…* button opens a confirm dialog and then calls `POST /decks/<id>/delete` (it needs
 the `X-Marduk: delete` header, which a cross-site form post can't send). The agent's `delete_deck` tool only describes the deck. Cards stay cached.

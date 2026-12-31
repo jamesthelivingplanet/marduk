@@ -20,7 +20,7 @@ test "the page carries each entry's status counts, the Moxfield link and the sta
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
-        let saved = save_deck(LIST, .None, .None, .Some([StatusIn { name: .Some("Sol Ring"), owned: .Some(0), proxy: .Some(1), missing: .None }]), .Some("https://moxfield.com/decks/abc"))?
+        let saved = save_deck(LIST, .None, .None, .Some([StatusIn { name: .Some("Sol Ring"), owned: .Some(0), proxy: .Some(1), missing: .None }]), .Some("https://moxfield.com/decks/abc"), .None)?
         let html = deck_view(saved.deck_id)?
         assert html.contains("\"entries\":[") && html.contains("\"name\":\"Sol Ring\",\"qty\":1,\"commander\":false,\"owned\":0,\"proxy\":1,\"missing\":0")
         assert html.contains("\"moxfield_url\":\"https://moxfield.com/decks/abc\"")

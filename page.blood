@@ -86,7 +86,7 @@ a.prc{position:absolute;z-index:3;right:8px;top:8px;padding:4px 8px;border-radiu
 <div class=wrap id=app></div>
 <div class=mod id=mod><div class=in id=modin></div></div>
 <script>
-const D=/*DATA*/null,R=D.reply,C=D.cards;let E=D.entries,MOX=D.moxfield_url||'';
+const D=/*DATA*/null,R=D.reply,C=D.cards;let E=D.entries,MOX=D.moxfield_url||'',OWN=D.owner||'';
 const ent=c=>E[c.e],po=c=>ent(c).proxy,mi=c=>ent(c).missing,ow=c=>ent(c).owned,sc=n=>'https://scryfall.com/search?q='+encodeURIComponent('!"'+n+'"');
 const buy=c=>ent(c).buy_url||sc(c.n),cents=e=>{const v=Math.round(parseFloat(e.price_usd)*100);return isNaN(v)?null:v},usd=n=>'$'+(n/100).toFixed(2);
 const chip=c=>ent(c).price_usd?`<a class=prc href='${esc(buy(c))}' target=_blank rel=noopener title='Scryfall default printing, as of ${esc((D.prices_as_of||'').slice(0,10))}'>$${esc(ent(c).price_usd)}</a>`:'';
@@ -142,6 +142,7 @@ return `<div class=side><div><input type=search id=q placeholder='Search name, t
 <div><h3>Group · Sort</h3><div class=row style='flex-wrap:nowrap'><select id=grp><option value=type>By type<option value=role>Spells vs lands<option value=mv>By mana value<option value=color>By color<option value=none>No groups</select><select id=sort><option value=mv>Mana value<option value=name>Name</select></div></div>
 <div><button class=btn id=clear>Clear filters</button></div>
 <div class=mox><h3>Moxfield</h3><input type=search id=moxin placeholder='https://moxfield.com/decks/…' autocomplete=off><div class=row><button class=btn id=moxsave title='Saves the link; empty clears it'>Save link</button><button class=btn id=moxcopy>Copy for Moxfield</button></div><div class=err id=moxerr></div></div>
+<div class=mox><h3>Owner</h3><input type=text id=ownin list=owners maxlength=40 autocomplete=off placeholder='James'><datalist id=owners>${(D.owners||[]).map(o=>`<option value='${esc(o)}'>`).join('')}</datalist><div class=row><button class=btn id=ownsave>Save owner</button></div><div class=err id=ownerr></div></div>
 <div><button class='btn danger' id=del>Delete deck…</button></div>
 ${cv?`<div><h3>Mana curve${snap}</h3><div class=bars>${bars}</div><div class=kv style='margin-top:8px'><span>Average (nonland)</span><b>${cv.average_mana_value==null?'–':cv.average_mana_value.toFixed(2)}</b><span>Nonland cards</span><b>${cv.nonland_cards}</b></div></div>`:''}
 ${co?`<div><h3>Color pips</h3><div class=pips>${pips}</div><div class=kv style='margin-top:8px'><span>Deck identity</span><b>${esc(co.deck_identity||'–')}</b><span>Commander</span><b>${esc(co.commander_identity||'not marked')}</b></div></div>`:''}
@@ -149,11 +150,12 @@ ${la?`<div><h3>Lands</h3><div class=kv><span>Lands</span><b>${la.land_count}</b>
 ${lg?`<div><h3>Commander checks</h3><div class=kv><span>Deck size</span><b class=${lg.size_is_100?'ok':'bad'}>${lg.deck_size}</b><span>Commanders</span><b>${lg.commander_count}</b></div><div style='margin-top:6px;font-size:12px;display:grid;gap:4px'>${issue(lg.not_commander_legal.map(x=>x.name+' ('+x.status+')'),'Not legal')}${issue(lg.singleton_violations,'Duplicates')}${issue(lg.off_identity,'Off identity')}</div></div>`:''}</div>`}
 function boot(){const cm=C.filter(c=>c.cmd).map(c=>esc(c.n)).join(' + '),idn=(R.colors&&R.colors.commander_identity)||(R.colors&&R.colors.deck_identity)||'';
 $('#app').innerHTML=`<header><div><h1>${esc(R.deck_name)}</h1><div class=sub>${[...idn].map(k=>`<i class=m style='background:${COL[k]};font-size:1.1em'>${k}</i>`).join('')}<span>${cm}</span></div></div>
-<div class=sub><span class=chip>list v${R.list_version}</span>${R.cards_as_of?`<span class=chip title='Oldest card data in this deck. Legality is only as current as this.'>cards as of ${esc(R.cards_as_of.slice(0,10))}</span>`:''}<span class=chip id=count></span><a class=chip id=moxchip target=_blank rel=noopener>Moxfield ↗</a><button class=chip id=share title='Copy the link to this page'>Copy link</button></div></header>
+<div class=sub><a class=chip href='/decks' title='All decks'>← Decks</a><span class=chip>list v${R.list_version}</span>${R.cards_as_of?`<span class=chip title='Oldest card data in this deck. Legality is only as current as this.'>cards as of ${esc(R.cards_as_of.slice(0,10))}</span>`:''}<span class=chip id=count></span><a class=chip id=moxchip target=_blank rel=noopener>Moxfield ↗</a><button class=chip id=share title='Copy the link to this page'>Copy link</button></div></header>
 ${R.status==='incomplete'?`<div class=banner>${esc(R.note||'Some cards are unknown.')}${R.snapshot?` Numbers on the left are from list v${R.snapshot.list_version}, computed ${esc(R.snapshot.computed_at.slice(0,10))}.`:''}</div>`:''}
 ${side()}<main><div class=statline><span id=sumline></span><span id=misstot hidden></span><div class=seg>${['all','owned','proxy','missing'].map(s=>`<button data-s=${s}>${s[0].toUpperCase()+s.slice(1)}</button>`).join('')}</div><button class=btn id=copylist hidden>Copy list</button></div><div class=pnote id=pnote hidden></div>
 <div class=tabs><button class='tab on' data-v=cat>Categories</button><button class=tab data-v=all>Whole deck</button><button class=tab data-v=list>List</button></div><div id=cards></div></main>`;
 $('#moxin').value=MOX;
+$('#ownin').value=OWN;
 $('#q').oninput=e=>{F.q=e.target.value.trim().toLowerCase();render()};$('#grp').onchange=e=>{F.grp=e.target.value;render()};
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{F.view=b.dataset.v;shut_.clear();render()});
 $('#cards').onclick=e=>{const b=e.target.closest('[data-b]');if(b){bump(+b.dataset.b,b.dataset.k,+b.dataset.d);return}
@@ -166,6 +168,7 @@ $('#cards').onchange=e=>{const t=e.target;if(t.dataset.sel!==undefined){t.checke
 document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{F.st=b.dataset.s;render()});
 $('#copylist').onclick=e=>{const b=e.currentTarget,s=F.st,t=E.filter(x=>x[s]>0).map(x=>x[s]+' '+x.name).join('\n');b.textContent=copyText(t)?'Copied ✓':'Could not copy';setTimeout(()=>b.textContent='Copy list',1800)};
 $('#moxsave').onclick=async()=>{$('#moxerr').textContent='';const r=await post('moxfield',{moxfield_url:$('#moxin').value.trim()});if(r.ok){E=r.j.entries;MOX=r.j.moxfield_url||'';$('#moxin').value=MOX;render()}else $('#moxerr').textContent=r.msg};
+$('#ownsave').onclick=async()=>{$('#ownerr').textContent='';const r=await post('owner',{owner:$('#ownin').value.trim()});if(r.ok){OWN=r.j.owner||'';$('#ownin').value=OWN}else $('#ownerr').textContent=r.msg};
 $('#moxcopy').onclick=e=>{const b=e.currentTarget,cm=E.filter(x=>x.commander),t=(cm.length?'Commander\n'+cm.map(x=>x.qty+' '+x.name).join('\n')+'\n\n':'')+E.filter(x=>!x.commander).map(x=>x.qty+' '+x.name).join('\n'),ok=copyText(t);const a=document.createElement('a');a.href=MOX||'https://moxfield.com';a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove();b.textContent=ok?'Copied ✓':'Could not copy';setTimeout(()=>b.textContent='Copy for Moxfield',1800)};
 $('#del').onclick=askDelete;$('#clear').onclick=()=>{F.q='';$('#q').value='';F.col.clear();F.typ.clear();F.mv.clear();render()};
 document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const s=F[b.dataset.t],v=b.dataset.v;s.has(v)?s.delete(v):s.add(v);render()});

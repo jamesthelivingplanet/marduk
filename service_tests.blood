@@ -170,5 +170,5 @@ test "delete_deck only describes the deck; remove_deck, the page's confirm, dele
 
 /// `save_deck` without statuses or a Moxfield link, as most tests use it.
 pub fn save_plain(list_text: str, name: Option<str>, deck_id: Option<str>) -> Reply needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
-    save_deck(list_text, name, deck_id, .None, .None)?
+    save_deck(list_text, name, deck_id, .None, .None, .None)?
 }

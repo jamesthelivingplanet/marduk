@@ -69,6 +69,9 @@ pub struct Reply {
     /// save_deck: how many cards' statuses the call changed.
     @std.Json(omit_empty)
     pub statuses_changed: Option<u64>
+    /// save_deck: who the deck belongs to.
+    @std.Json(omit_empty)
+    pub owner: Option<str>
 }
 
 @derive(std.Json)
@@ -85,6 +88,7 @@ pub struct DeckSummary {
     pub name: str
     pub list_version: i64
     pub updated_at: str
+    pub owner: str
     pub commanders: Vec<str>
     pub total_cards: u64
     pub owned: u64
@@ -137,7 +141,7 @@ priv fn blank_reply(deck: DeckRow, base: str) -> Reply {
     Reply {
         deck_id: deck.id.clone(), deck_name: deck.name.clone(), list_version: deck.version, view_url: "$base/decks/${deck.id}", status: "incomplete",
         cards_as_of: .None, data_from: "cache", scryfall_error: .None, unknown_cards: [], snapshot: .None, note: .None,
-        saved: .None, curve: .None, colors: .None, lands: .None, legality: .None, status_summary: .None, statuses_changed: .None,
+        saved: .None, curve: .None, colors: .None, lands: .None, legality: .None, status_summary: .None, statuses_changed: .None, owner: .None,
     }
 }
 
@@ -264,7 +268,7 @@ priv fn total_cards(entries: Vec<Entry>) -> u64 {
 /// Saves a decklist and answers with its numbers and legality. With `deck_id` the list replaces that deck's list (a changed
 /// list becomes a new list version and gets a new snapshot); without it a new deck is made, named after its commanders unless `name` says otherwise.
 /// `statuses` and `moxfield` (empty clears) are optional; everything is checked before anything is saved.
-pub fn save_deck(list_text: str, name: Option<str>, deck_id: Option<str>, statuses: Option<Vec<StatusIn>>, moxfield: Option<str>) -> Reply needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
+pub fn save_deck(list_text: str, name: Option<str>, deck_id: Option<str>, statuses: Option<Vec<StatusIn>>, moxfield: Option<str>, owner: Option<str>) -> Reply needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
     let parsed = parse_decklist(list_text)
     if parsed.entries.is_empty() {
         fail Rejected { status: 400, error: "empty_decklist", message: "No cards could be read from the decklist. Send one card per line, like `1 Sol Ring`, and mark the commander." }
@@ -285,6 +289,11 @@ pub fn save_deck(list_text: str, name: Option<str>, deck_id: Option<str>, status
     }
     let before = deck_get(id)?
     if moxfield is .Some(u) { check_moxfield(u.trim())? }
+    // An empty or omitted owner keeps the current one (a new deck is James's); anything else must pass the check before anything is saved.
+    let new_owner: Option<str> = .None
+    if owner is .Some(o) {
+        if !o.trim().is_empty() { new_owner = .Some(check_owner(o.clone())?) }
+    }
     let adjusted: Vec<str> = []
     let rows: Vec<StatusRow> = if before.is_some() { status_rows(id)? } else { [] }
     let items = items_for(parsed.entries.clone(), rows, mut adjusted)
@@ -297,8 +306,11 @@ pub fn save_deck(list_text: str, name: Option<str>, deck_id: Option<str>, status
     let row = deck_put(id, deck_name, list_text, now)?
     status_store(id, items.clone())?
     if moxfield is .Some(u) { deck_set_moxfield(id, u.trim())? }
+    if new_owner is .Some(o) { deck_set_owner(id, o.clone())? }
     let changed = if before is .Some(old) { old.list_text != list_text } else { true }
-    let r = analyze(row, Want.All, true)?
+    let fresh = deck_get(id)? ?? row.clone()
+    let r = analyze(fresh.clone(), Want.All, true)?
+    r.owner = .Some(fresh.owner.clone())
     r.status_summary = .Some(summary_of(items.clone()))
     r.statuses_changed = .Some(edited)
     r.saved = .Some(Saved {
@@ -370,7 +382,7 @@ pub fn list_decks() -> DeckList needs { sql.Db } fails { sql.Error } {
         let adjusted: Vec<str> = []
         let sm = summary_of(items_for(parsed.entries.clone(), status_rows(d.id)?, mut adjusted))
         out.push(DeckSummary {
-            deck_id: d.id.clone(), name: d.name.clone(), list_version: d.version, updated_at: iso(d.updated_at),
+            deck_id: d.id.clone(), name: d.name.clone(), list_version: d.version, updated_at: iso(d.updated_at), owner: d.owner.clone(),
             commanders: commander_names(parsed.entries), total_cards: total_cards(parsed.entries),
             owned: sm.owned, proxy: sm.proxy, missing: sm.missing, snapshot: snap,
         })

@@ -1,0 +1,176 @@
+namespace marduk
+
+priv const CMD_LIST: str = "Commander\n1 Sol Ring\n\n1 Relentless Rats\n1 Delver of Secrets\n"
+
+priv fn ow_failed() -> Rejected { Rejected { status: 0, error: "x", message: "x" } }
+
+priv fn ow_save(list: str, name: Option<str>, id: Option<str>, owner: Option<str>) -> Reply needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
+    save_deck(list, name, id, .None, .None, owner)?
+}
+
+priv fn ow_refused(owner: str) -> bool needs { sql.Db, http.Client, std.sys.Clock } {
+    let r: Option<Reply> = try save_deck(LIST, .None, .Some("fire-ice"), .None, .None, .Some(owner.clone()))
+    r.is_none()
+}
+
+priv fn ow_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone(),
+        _ => "",
+    }
+}
+
+test "owner: new decks are James's; save_deck sets, trims, keeps on empty or omitted, and the reply says so" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let a = ow_save(LIST, .None, .None, .None)?
+        assert (a.owner ?? "") == "James"
+        let b = ow_save(LIST, .None, .Some("fire-ice"), .Some("  Sage "))?
+        assert (b.owner ?? "") == "Sage"
+        assert (deck_get("fire-ice")? ?? fail ow_failed()).owner == "Sage"
+        assert (ow_save(LIST, .None, .Some("fire-ice"), .None)?.owner ?? "") == "Sage"
+        assert (ow_save(LIST, .None, .Some("fire-ice"), .Some("   "))?.owner ?? "") == "Sage"
+        let c = ow_save(LIST, .Some("Other"), .None, .Some("Sage"))?
+        assert (c.owner ?? "") == "Sage" && c.deck_id == "other"
+    }
+}
+
+test "owner validation: 1 to 40 characters, no control characters, none of < > \" ' &; a bad owner saves nothing" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = ow_save(LIST, .None, .None, .None)?
+        for bad in ["<b>", "a>b", "say \"hi\"", "it's", "a&b", "tab\there", "line\nbreak", "ok\u{7f}", "0123456789012345678901234567890123456789X"] {
+            assert ow_refused(bad)
+        }
+        let msg: str = try { let _ = save_deck(LIST, .None, .Some("fire-ice"), .None, .None, .Some("<b>"))?
+            "accepted" } catch { Rejected { message, .. } => message.clone(), e => "storage: $e" }
+        assert msg.contains("owner must be 1 to 40 characters")
+        // a rejected owner stops the whole save: the changed list is not stored
+        let r: Option<Reply> = try save_deck("${LIST}1 Sol Ring\n", .None, .Some("fire-ice"), .None, .None, .Some("<b>"))
+        assert r.is_none()
+        let d = deck_get("fire-ice")? ?? fail ow_failed()
+        assert d.version == 1 && d.owner == "James"
+        // exactly 40 is fine
+        assert (ow_save(LIST, .None, .Some("fire-ice"), .Some("0123456789012345678901234567890123456789"))?.owner ?? "").len() == 40
+    }
+}
+
+test "an owner-only change keeps list_version, list_text and updated_at" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = ow_save(LIST, .None, .None, .None)?
+        let before = deck_get("fire-ice")? ?? fail ow_failed()
+        let r = ow_save(LIST, .None, .Some("fire-ice"), .Some("Sage"))?
+        assert r.list_version == 1
+        assert !(r.saved ?? fail ow_failed()).list_changed
+        let after = deck_get("fire-ice")? ?? fail ow_failed()
+        assert after.version == before.version && after.list_text == before.list_text && after.updated_at == before.updated_at && after.owner == "Sage"
+        // the owner route and set_owner are owner-only too
+        assert set_owner("fire-ice", " James ")? == "James"
+        assert (deck_get("fire-ice")? ?? fail ow_failed()).version == 1
+        let empty: Option<str> = try set_owner("fire-ice", "  ")
+        assert empty.is_none()
+        let gone: Option<str> = try set_owner("nope", "Sage")
+        assert gone.is_none()
+    }
+}
+
+test "list_decks and get_deck return the owner" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = ow_save(LIST, .None, .None, .Some("Sage"))?
+        let _ = ow_save(CMD_LIST, .Some("Cmd"), .None, .None)?
+        let ds = list_decks()?.decks
+        assert ds.len() == 2
+        for d in ds {
+            if d.deck_id == "fire-ice" { assert d.owner == "Sage" } else { assert d.owner == "James" }
+        }
+        assert deck_status("fire-ice", .None)?.owner == "Sage"
+        assert deck_status("cmd", .None)?.owner == "James"
+        assert std.json.encode(list_decks()?).contains("\"owner\":\"Sage\"")
+    }
+}
+
+test "the owner route needs the x-marduk: status header and returns get_deck-shaped JSON; save_deck over HTTP takes owner" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let json = "Content-Type: application/json\r\n"
+        let saved = http.call(.Post, "/tools/save_deck", json, "{\"body\":{\"decklist\":\"Commander\\n1 Fire // Ice\\n\\n1 Sol Ring\\n\",\"name\":\"Izzet\",\"owner\":\"Sage\"}}")
+        assert saved.status == 200 && ow_body(saved).contains("\"owner\":\"Sage\"")
+        assert http.call(.Post, "/decks/izzet/owner", json, "{\"owner\":\"Bob\"}").status == 403
+        assert http.call(.Post, "/decks/izzet/owner", "Content-Type: application/json\r\nX-Marduk: delete\r\n", "{\"owner\":\"Bob\"}").status == 403
+        assert deck_status("izzet", .None)?.owner == "Sage"
+        let ok = http.call(.Post, "/decks/izzet/owner", "Content-Type: application/json\r\nX-Marduk: status\r\n", "{\"owner\":\"Bob\"}")
+        assert ok.status == 200
+        let t = ow_body(ok)
+        assert t.contains("\"owner\":\"Bob\"") && t.contains("\"entries\":[") && t.contains("\"summary\":{") && t.contains("\"deck_id\":\"izzet\"")
+        let bad = http.call(.Post, "/decks/izzet/owner", "Content-Type: application/json\r\nX-Marduk: status\r\n", "{\"owner\":\"<x>\"}")
+        assert bad.status == 400 && ow_body(bad).contains("invalid_owner")
+        assert http.call(.Post, "/decks/izzet/owner", "Content-Type: application/json\r\nX-Marduk: status\r\n", "{}").status == 400
+        assert http.call(.Post, "/decks/nope/owner", "Content-Type: application/json\r\nX-Marduk: status\r\n", "{\"owner\":\"Bob\"}").status == 404
+        assert deck_status("izzet", .None)?.owner == "Bob" && deck_status("izzet", .None)?.list_version == 1
+        let lst = http.call(.Post, "/tools/list_decks")
+        assert ow_body(lst).contains("\"owner\":\"Bob\"")
+    }
+}
+
+test "the decks grid shows one tile per deck with art, pips, counts, missing cost, owner and a filter bar" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_deck(CMD_LIST, .Some("Rings"), .None, .Some([st_card("Relentless Rats", 0, 0, 1), st_card("Delver of Secrets", 0, 0, 1)]), .None, .None)?
+        let _ = ow_save(LIST, .Some("Fire"), .None, .Some("Sage"))?
+        let calls = http.ClientStubCtrl.request_count()
+        let res = http.call(.Get, "/decks")
+        assert res.status == 200
+        let h = ow_body(res)
+        assert http.ClientStubCtrl.request_count() == calls
+        assert h.contains("href=\"/decks/rings\"") && h.contains("href=\"/decks/fire\"")
+        assert h.contains("src=\"https://img/sol.jpg\"")
+        // the deck without art gets the plain box with its commander's name
+        assert h.contains("class=\"noart\">Fire // Ice</div>")
+        assert h.contains("1 / 0 / 2")
+        assert h.contains("$0.25 to buy · 1 unpriced")
+        assert h.contains("data-owner=\"James\"") && h.contains("data-owner=\"Sage\"")
+        assert h.contains("<button class=\"on\" data-o=\"\">All</button>")
+        assert h.contains("<button data-o=\"James\">James</button>") && h.contains("<button data-o=\"Sage\">Sage</button>")
+        assert h.contains("background:#8cc4f4\">U</i>") && h.contains("background:#f1957a\">R</i>")
+        // a fully owned deck shows no cost line
+        let fire = h.split("href=\"/decks/fire\"")[1].split("</a>")[0]
+        assert fire.contains("6 / 0 / 0") && !fire.contains("to buy") && !fire.contains("unpriced")
+    }
+}
+
+test "the decks grid escapes every dynamic text, and an empty store has a friendly page" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        assert decks_grid()?.contains("No decks saved yet.")
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let r = ow_save(LIST, .Some("<script>alert(1)</script> & \"q\" 'x'"), .None, .None)?
+        deck_set_owner(r.deck_id.clone(), "<i>x</i>\"'&")?
+        let h = decks_grid()?
+        assert !h.contains("<script>alert(1)") && h.contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;q&quot; &#39;x&#39;")
+        assert !h.contains("<i>x</i>") && h.contains("&lt;i&gt;x&lt;/i&gt;&quot;&#39;&amp;")
+    }
+}
+
+test "the deck page links back to the grid, has the owner field, and existing deck URLs still answer" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let r = ow_save(LIST, .None, .None, .Some("Sage"))?
+        let page = http.call(.Get, "/decks/${r.deck_id}")
+        assert page.status == 200
+        let h = ow_body(page)
+        assert h.contains("href='/decks'") && h.contains("id=ownin") && h.contains("post('owner'")
+        assert h.contains("\"owner\":\"Sage\"") && h.contains("\"owners\":[\"Sage\"]")
+        assert http.call(.Get, "/decks/nope").status == 404
+        assert http.call(.Get, "/healthz").status == 200
+        assert http.call(.Get, "/decks").status == 200
+    }
+}
