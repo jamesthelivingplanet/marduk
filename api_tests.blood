@@ -1,0 +1,53 @@
+namespace marduk
+
+priv fn body_of(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone(),
+        _ => "",
+    }
+}
+
+test "GET /utcp serves the manual and tools answer over the router" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let m = http.call(.Get, "/utcp")
+        assert m.status == 200
+        assert body_of(m).contains("\"name\":\"get_curve\"")
+        let saved = http.call(.Post, "/tools/save_deck", "Content-Type: application/json\r\n", "{\"decklist\":\"Commander\\n1 Fire // Ice\\n\\n1 Sol Ring\\n1 Delver of Secrets\\n\",\"name\":\"Izzet\"}")
+        assert saved.status == 200
+        assert body_of(saved).contains("\"deck_id\":\"izzet\"")
+        let curve = http.call(.Post, "/tools/get_curve", "Content-Type: application/json\r\n", "{\"deck_id\":\"izzet\"}")
+        assert curve.status == 200
+        assert body_of(curve).contains("\"nonland_cards\":2")
+        let viaquery = http.call(.Post, "/tools/get_lands?deck_id=izzet")
+        assert viaquery.status == 200
+        assert body_of(viaquery).contains("\"land_count\":0")
+        assert http.call(.Post, "/tools/get_curve", "Content-Type: application/json\r\n", "{\"deck_id\":\"zzz\"}").status == 404
+        assert http.call(.Post, "/tools/get_curve").status == 400
+        assert http.call(.Post, "/tools/save_deck", "Content-Type: application/json\r\n", "{}").status == 400
+        let l = http.call(.Post, "/tools/list_decks")
+        assert l.status == 200
+        assert body_of(l).contains("\"deck_id\":\"izzet\"")
+        assert http.call(.Get, "/tools/get_curve").status == 405
+        assert http.call(.Get, "/nope").status == 404
+
+        meta_set("tools_url", .Some("https://box.example.ts.net:8492"))?
+        let remote = http.call(.Get, "/utcp")
+        assert body_of(remote).contains("\"url\":\"https://box.example.ts.net:8492/tools/get_curve\"")
+        meta_set("tools_url", .None)?
+        assert body_of(http.call(.Get, "/utcp")).contains("\"url\":\"http://127.0.0.1:8491/tools/get_curve\"")
+
+        let preview = http.call(.Post, "/tools/delete_deck?deck_id=izzet")
+        assert preview.status == 200
+        assert body_of(preview).contains("\"deleted\":false")
+        assert http.call(.Post, "/decks/izzet/delete").status == 403
+        assert http.call(.Post, "/decks/izzet/delete", "X-Marduk: nope\r\n").status == 403
+        assert http.call(.Get, "/decks/izzet").status == 200
+        let removed = http.call(.Post, "/decks/izzet/delete", "X-Marduk: delete\r\n")
+        assert removed.status == 200
+        assert body_of(removed).contains("\"deleted\":true")
+        assert http.call(.Get, "/decks/izzet").status == 404
+        assert http.call(.Post, "/decks/izzet/delete", "X-Marduk: delete\r\n").status == 404
+    }
+}

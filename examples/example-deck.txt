@@ -1,0 +1,15 @@
+// A tiny illustrative list, not a real deck. Marduk accepts any Commander list in this shape:
+// one `1 Card Name` per line, the commander under a Commander header.
+
+Commander
+1 Niv-Mizzet, Parun
+
+Deck
+1 Sol Ring
+1 Arcane Signet
+1 Command Tower
+1 Counterspell
+1 Lightning Bolt
+1 Cultivate
+1 Island
+1 Mountain

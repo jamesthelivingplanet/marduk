@@ -1,0 +1,26 @@
+namespace marduk
+
+/// Where the card cache and saved decks live: `$MARDUK_DB`, else `~/.local/share/marduk/marduk.db`.
+priv fn db_path() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Env.var("MARDUK_DB") is .Some(p) { return p.clone() }
+    let home = std.sys.Env.var("HOME") ?? "."
+    let dir = std.path.join(home, ".local/share/marduk")
+    std.sys.Fs.make_dir_all(dir)?
+    std.path.join(dir, "marduk.db")
+}
+
+/// Runs the UTCP service on 127.0.0.1 (loopback only). Manual: `GET /utcp`. Tools: `POST /tools/<name>`.
+pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
+        let path = db_path()?
+        provide { sql.sqlite.Open(path, .{}), DeckApi } {
+            init_store()?
+            let shared = share_on_tailnet()
+            meta_set("public_url", shared.url.clone())?
+            meta_set("tools_url", shared.tools_url.clone())?
+            std.sys.Stdio.eprintln("marduk: ${shared.note}")
+            std.sys.Stdio.eprintln("marduk: http://127.0.0.1:${PORT}/utcp  (db $path)")
+            http.serve(PORT)?
+        }
+    }
+}

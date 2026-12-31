@@ -1,0 +1,169 @@
+namespace marduk
+
+pub const LIST: str = "Commander\n1 Fire // Ice\n\n1 Sol Ring\n1 Delver of Secrets\n2 Relentless Rats\n1 Agadeem's Awakening // Agadeem, the Undercrypt\n"
+
+test "save, then ask again: the second answer comes from the cache with no Scryfall request" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let r = save_deck(LIST, .None, .None)?
+        assert r.deck_id == "fire-ice"
+        assert r.status == "complete"
+        assert r.data_from == "scryfall"
+        assert r.list_version == 1
+        let saved = r.saved ?? fail Rejected { status: 0, error: "x", message: "x" }
+        assert saved.total_cards == 6
+        assert saved.commanders == ["Fire // Ice"]
+        let leg = r.legality ?? fail Rejected { status: 0, error: "x", message: "x" }
+        assert leg.deck_size == 6
+        assert !leg.size_is_100
+        assert leg.off_identity.len() == 2
+        assert leg.singleton_violations.len() == 0
+        let curve = r.curve ?? fail Rejected { status: 0, error: "x", message: "x" }
+        assert curve.nonland_cards == 5
+        assert curve.counts.get("1")? == 2
+        assert curve.counts.get("2")? == 2
+        assert http.ClientStubCtrl.request_count() == 1
+
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/cards/collection", 503, "down")
+        let c = deck_numbers("fire-ice", Want.Curve)?
+        assert c.status == "complete"
+        assert c.data_from == "cache"
+        assert c.lands.is_none()
+        assert http.ClientStubCtrl.request_count() == 1
+        let l = deck_numbers("fire-ice", Want.Lands)?.lands ?? fail Rejected { status: 0, error: "x", message: "x" }
+        assert l.mdfc_land_count == 1
+        assert l.land_count == 0
+    }
+}
+
+test "a changed list with an unknown card while Scryfall is down returns the old snapshot, dated, plus the unknown list" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let first = save_deck(LIST, .None, .None)?
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/cards/collection", 503, "down")
+        let r = save_deck("${LIST}1 Brainstorm\n", .None, .Some(first.deck_id.clone()))?
+        assert r.status == "incomplete"
+        assert r.list_version == 2
+        assert r.data_from == "snapshot"
+        assert r.unknown_cards.len() == 1
+        assert r.unknown_cards[0].name == "Brainstorm"
+        assert r.unknown_cards[0].reason == "not_fetched"
+        assert r.scryfall_error.is_some()
+        let snap = r.snapshot ?? fail Rejected { status: 0, error: "x", message: "x" }
+        assert snap.list_version == 1
+        assert snap.current_list_version == 2
+        assert !snap.matches_current_list
+        let curve = r.curve ?? fail Rejected { status: 0, error: "x", message: "x" }
+        assert curve.nonland_cards == 5
+        let ds = list_decks()?
+        assert ds.decks[0].snapshot is .Some(si) && si.list_version == 1
+        // Scryfall comes back and knows nothing named Brainstorm: not_found, still no new numbers
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let again = deck_numbers(first.deck_id, Want.Curve)?
+        assert again.status == "incomplete"
+        assert again.unknown_cards[0].reason == "not_found"
+    }
+}
+
+test "a deck that never had a complete snapshot gets no numbers while its cards are unknown" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 503, "down")
+        let r = save_deck(LIST, .None, .None)?
+        assert r.status == "incomplete"
+        assert r.snapshot.is_none()
+        assert r.data_from == "none"
+        assert r.curve.is_none()
+        assert r.unknown_cards.len() == 5
+        assert r.note.is_some()
+    }
+}
+
+test "ids do not collide, unknown ids and empty lists are refused" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let a = save_deck(LIST, .None, .None)?
+        let b = save_deck(LIST, .None, .None)?
+        assert a.deck_id == "fire-ice"
+        assert b.deck_id == "fire-ice-2"
+        assert list_decks()?.decks.len() == 2
+        let named = save_deck(LIST, .Some("My Deck!"), .None)?
+        assert named.deck_id == "my-deck"
+        let gone: Option<Reply> = try save_deck(LIST, .None, .Some("nope"))
+        assert gone.is_none()
+        let empty: Option<Reply> = try save_deck("\n\n", .None, .None)
+        assert empty.is_none()
+    }
+}
+
+test "view_url is the loopback page until the tailnet share is recorded, then the tailnet one" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let a = save_deck(LIST, .None, .None)?
+        assert a.view_url == "http://127.0.0.1:8491/decks/fire-ice"
+        meta_set("public_url", .Some("https://box.example.ts.net:8491"))?
+        assert deck_numbers("fire-ice", Want.Curve)?.view_url == "https://box.example.ts.net:8491/decks/fire-ice"
+        meta_set("public_url", .None)?
+        assert deck_numbers("fire-ice", Want.Curve)?.view_url == "http://127.0.0.1:8491/decks/fire-ice"
+    }
+}
+
+test "cards older than 30 days are fetched again; if Scryfall is down the old copy is used and dated" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_deck(LIST, .None, .None)?
+        assert http.ClientStubCtrl.request_count() == 1
+        let _ = sql"UPDATE cards SET fetched_at = fetched_at - 3456000".exec()?
+
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/cards/collection", 503, "down")
+        let down = deck_numbers("fire-ice", Want.Curve)?
+        assert down.status == "complete"
+        assert down.data_from == "cache"
+        assert http.ClientStubCtrl.request_count() == 2
+        assert (down.note ?? "").contains("older than 30 days")
+
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let fresh = deck_numbers("fire-ice", Want.Curve)?
+        assert fresh.data_from == "scryfall"
+        assert !(fresh.note ?? "").contains("older than 30 days")
+        let again = deck_numbers("fire-ice", Want.Curve)?
+        assert again.data_from == "cache"
+        assert http.ClientStubCtrl.request_count() == 3
+    }
+}
+
+test "delete_deck only describes the deck; remove_deck, the page's confirm, deletes it and keeps the cards" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_deck(LIST, .None, .None)?
+
+        let p = delete_deck("fire-ice")?
+        assert !p.deleted
+        assert p.commanders == ["Fire // Ice"]
+        assert p.total_cards == 6
+        assert p.view_url == "http://127.0.0.1:8491/decks/fire-ice"
+        assert list_decks()?.decks.len() == 1
+
+        let gone = remove_deck("fire-ice")?
+        assert gone.deleted
+        assert list_decks()?.decks.len() == 0
+        assert snapshot_get("fire-ice")?.is_none()
+        assert cards_get(["sol ring"])?.len() == 1
+
+        let again: Option<DeleteReply> = try remove_deck("fire-ice")
+        assert again.is_none()
+        let preview: Option<DeleteReply> = try delete_deck("fire-ice")
+        assert preview.is_none()
+    }
+}

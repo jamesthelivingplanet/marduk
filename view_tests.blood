@@ -1,0 +1,17 @@
+namespace marduk
+
+test "the page embeds the deck, escapes the title and cannot be broken out of the script tag" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let saved = save_deck(LIST, .Some("<b>Evil</b> </script><script>alert(1)</script>"), .None)?
+        let html = deck_view(saved.deck_id)?
+        assert html.contains("&lt;b&gt;Evil&lt;/b&gt;")
+        assert html.contains("<\\/script><script>alert(1)<\\/script>")
+        assert html.contains("\"n\":\"Sol Ring\"")
+        assert html.contains("https://img/sol.jpg")
+        assert html.split("</script>").len() == 2
+        assert !html.contains("__TITLE__")
+        assert !html.contains("/*DATA*/null")
+    }
+}

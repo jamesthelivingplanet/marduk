@@ -1,0 +1,75 @@
+namespace marduk
+
+/// What starting the Tailscale share came to: the public base URL when decks are reachable on the tailnet, and a line for the log.
+pub struct Shared {
+    pub url: Option<str>
+    pub tools_url: Option<str>
+    pub note: str
+}
+
+priv fn ts(args: Vec<str>) -> std.sys.Command {
+    let c = std.sys.command("tailscale")
+    c.args = args.clone()
+    c.timeout_ns = 15_000_000_000
+    c
+}
+
+/// This machine's MagicDNS name (`<machine>.<tailnet>.ts.net`) from `tailscale status --json`.
+priv fn dns_name(json: str) -> Option<str> {
+    let bytes = std.bytes.of_str(json)
+    let cur = std.json.Cursor.new(bytes)
+    let name: Option<str> = try { cur.field("Self")?.field("DNSName")?.as_str()? }
+    let n: str = name ?? ""
+    let t: str = if n.ends_with(".") { n[0..n.len() - 1].clone() } else { n.clone() }
+    if t.is_empty() { .None } else { .Some(t.clone()) }
+}
+
+/// Makes the service reachable on the tailnet with `tailscale serve`; the service itself stays on 127.0.0.1.
+/// Default: only the deck pages (`/decks/...`) on `https://<machine>.<tailnet>.ts.net:8491`; the tool endpoints (`/tools/*`, which write)
+/// and the manual are not proxied. With `MARDUK_TAILNET_PORT=<port>` the whole service (pages, `/utcp`, `/tools/*`) is served on that one
+/// port instead, so a remote agent can use the UTCP tools; who may reach the port is then up to the Tailscale ACL.
+/// Set `MARDUK_TAILSCALE=off` to skip. When Tailscale is missing, logged out or refuses, nothing is shared and `url` is `None`.
+pub fn share_on_tailnet() -> Shared needs { std.sys.Process, std.sys.Env } {
+    if std.sys.Env.var("MARDUK_TAILSCALE") is .Some(v) {
+        if v == "off" { return Shared { url: .None, tools_url: .None, note: "tailnet sharing is off (MARDUK_TAILSCALE=off)" } }
+    }
+    // One port for the whole service, like the other services on this tailnet (`tailscale serve --https=<port> http://127.0.0.1:<target>`).
+    let one_port: Option<u64> = .None
+    if std.sys.Env.var("MARDUK_TAILNET_PORT") is .Some(p) {
+        let parsed: Option<u64> = try std.num.parse_u64(p)
+        if parsed is .Some(port) {
+            if port > 0 && port < 65536 { one_port = .Some(port) }
+        }
+        if one_port.is_none() {
+            return Shared { url: .None, tools_url: .None, note: "MARDUK_TAILNET_PORT must be a port number (1-65535); nothing is shared" }
+        }
+    }
+    let target = if one_port.is_some() { "http://127.0.0.1:${PORT}" } else { "http://127.0.0.1:${PORT}/decks" }
+    let shared_port: u64 = one_port ?? PORT.to_u64()
+    let args: Vec<str> = ["serve", "--bg", "--yes", "--https=$shared_port"]
+    if one_port.is_none() { args.push("--set-path=/decks") }
+    args.push(target.clone())
+    let served: Option<std.sys.Output> = try std.sys.Process.run(ts(args))
+    if served.is_none() {
+        return Shared { url: .None, tools_url: .None, note: "tailnet sharing unavailable: `tailscale serve` failed (is Tailscale installed, running and logged in?)" }
+    }
+    let status: Option<std.sys.Output> = try std.sys.Process.run(ts(["status", "--json"]))
+    let .Some(out) = status else {
+        return Shared { url: .None, tools_url: .None, note: "tailnet sharing unavailable: `tailscale status` failed" }
+    }
+    let .Some(host) = dns_name(out.stdout) else {
+        return Shared { url: .None, tools_url: .None, note: "tailnet sharing unavailable: could not read this machine's tailnet name" }
+    }
+    let url = "https://$host:$shared_port"
+    if one_port.is_some() {
+        return Shared { url: .Some(url.clone()), tools_url: .Some(url.clone()), note: "whole service on the tailnet at $url (decks: $url/decks/<deck_id>, UTCP manual: $url/utcp)" }
+    }
+    Shared { url: .Some(url.clone()), tools_url: .None, note: "decks shared on the tailnet at $url/decks/<deck_id>" }
+}
+
+test "the machine name is read from tailscale status JSON, without the trailing dot" {
+    assert dns_name(r#"{"Version":"1","Self":{"DNSName":"box.example.ts.net.","HostName":"box"}}"#) == .Some("box.example.ts.net")
+    assert dns_name(r#"{"Self":{"DNSName":""}}"#).is_none()
+    assert dns_name("not json").is_none()
+    assert dns_name("{}").is_none()
+}

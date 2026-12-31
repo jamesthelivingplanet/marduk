@@ -1,0 +1,371 @@
+namespace marduk
+
+/// What the cache keeps about one card. Everything here comes from Scryfall; nothing is estimated.
+/// `pip_cost` is the mana cost that pips are counted from: the front face (both halves of a split card).
+/// `land` is `"land"`, `"mdfc_land"` (a spell whose other face is a land) or `""`.
+@derive(std.Json, sql.Row)
+pub struct Card {
+    pub key: str
+    pub name: str
+    pub mana_value: f64
+    pub pip_cost: str
+    pub type_line: str
+    pub layout: str
+    pub color_identity: str
+    pub commander_legality: str
+    pub land: str
+    pub any_number: bool
+    pub fetched_at: i64
+    /// Front image (Scryfall `normal`), the back face of a double-faced card, the rules text, rarity and set code.
+    pub image_uri: str
+    pub back_image_uri: str
+    pub oracle_text: str
+    pub rarity: str
+    pub set_code: str
+}
+
+@derive(std.Json)
+pub struct CommanderInfo {
+    pub name: str
+    pub mana_value: f64
+    pub pip_cost: str
+}
+
+@derive(std.Json)
+pub struct Curve {
+    /// Nonland cards (the commanders excluded) by mana value, counting copies.
+    pub counts: Map<str, u64>
+    pub nonland_cards: u64
+    pub average_mana_value: Option<f64>
+    pub commanders: Vec<CommanderInfo>
+}
+
+@derive(std.Json)
+pub struct Colors {
+    /// Single-color pips in nonland cards (commanders excluded), counting copies. `C` is colorless.
+    pub pips: Map<str, u64>
+    /// Hybrid, Phyrexian and other mixed symbols, each counted under its own symbol (`W/U`, `2/W`, `W/P`).
+    pub other_pips: Map<str, u64>
+    /// Nonland cards (commanders excluded) whose color identity includes each color.
+    pub identity_cards: Map<str, u64>
+    pub colorless_identity_cards: u64
+    pub commander_pips: Map<str, u64>
+    pub commander_other_pips: Map<str, u64>
+    pub deck_identity: str
+    pub commander_identity: Option<str>
+    /// Cards whose color identity is not inside the commander's. Empty when there is no commander.
+    pub off_identity: Vec<str>
+}
+
+@derive(std.Json)
+pub struct NamedQty {
+    pub name: str
+    pub qty: u64
+}
+
+@derive(std.Json)
+pub struct Lands {
+    /// Cards whose front face is a land, commanders excluded.
+    pub land_count: u64
+    /// Spells with a land on the other face. Not part of `land_count`.
+    pub mdfc_land_count: u64
+    pub land_count_with_mdfc: u64
+    pub basic: Map<str, u64>
+    pub nonbasic: Vec<NamedQty>
+    pub by_type_line: Map<str, u64>
+    pub nonland_count: u64
+}
+
+@derive(std.Json)
+pub struct IllegalCard {
+    pub name: str
+    pub qty: u64
+    /// Scryfall's commander legality: `not_legal`, `banned` or `restricted`.
+    pub status: str
+}
+
+@derive(std.Json)
+pub struct Legality {
+    pub deck_size: u64
+    pub commander_count: u64
+    pub size_is_100: bool
+    pub not_commander_legal: Vec<IllegalCard>
+    pub singleton_violations: Vec<NamedQty>
+    pub off_identity: Vec<str>
+}
+
+/// Everything computed for one deck from one list version and one set of cached cards.
+@derive(std.Json)
+pub struct Stats {
+    pub curve: Curve
+    pub colors: Colors
+    pub lands: Lands
+    pub legality: Legality
+}
+
+priv const WUBRG: str = "WUBRG"
+
+
+/// `3` for 3.0, `0.5` for 0.5.
+pub fn mv_key(mv: f64) -> str {
+    let whole = mv.to_u64()
+    if whole.to_f64() == mv { "$whole" } else { std.json.encode(mv) }
+}
+
+priv fn bump(mut m: Map<str, u64>, key: str, by: u64) {
+    let cur = m.lookup(key) ?? 0
+    m.insert(key.clone(), cur + by)
+}
+
+/// Counts the mana symbols of `cost` into `single` (one color each, or `C`) and `other` (mixed symbols).
+/// Generic amounts (`{2}`), variables (`{X}`) and snow (`{S}`) are not pips.
+pub fn count_pips(cost: str, mut single: Map<str, u64>, mut other: Map<str, u64>, copies: u64) {
+    let n = cost.len()
+    let i: u64 = 0
+    while i < n {
+        if cost.byte(i) == '{' {
+            let close = i
+            while close < n && cost.byte(close) != '}' { close += 1 }
+            if close >= n { return }
+            let sym = std.text.upper(sub(cost, i + 1, close))
+            if sym == "W" || sym == "U" || sym == "B" || sym == "R" || sym == "G" || sym == "C" {
+                bump(mut single, sym, copies)
+            } else if sym == "X" || sym == "Y" || sym == "Z" || sym == "S" || all_digits(sym) {
+            } else {
+                bump(mut other, sym, copies)
+            }
+            i = close + 1
+        } else {
+            i += 1
+        }
+    }
+}
+
+priv fn all_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !is_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn new_pips() -> Map<str, u64> {
+    let m: Map<str, u64> = Map.new()
+    m.insert("W", 0)
+    m.insert("U", 0)
+    m.insert("B", 0)
+    m.insert("R", 0)
+    m.insert("G", 0)
+    m.insert("C", 0)
+    m
+}
+
+priv fn identity_union(a: str, b: str) -> str {
+    let out = ""
+    for k in 0..5 {
+        let c = sub(WUBRG, k, k + 1)
+        if a.contains(c) || b.contains(c) { out.push(c) }
+    }
+    out
+}
+
+priv fn identity_inside(inner: str, outer: str) -> bool {
+    for k in 0..inner.len() {
+        if !outer.contains(sub(inner, k, k + 1)) { return false }
+    }
+    true
+}
+
+priv fn is_basic(c: Card) -> bool { c.type_line.starts_with("Basic") || c.type_line.contains("Basic Land") }
+
+priv fn add_named(mut v: Vec<NamedQty>, name: str, qty: u64) {
+    v.push(NamedQty { name: name.clone(), qty: qty })
+}
+
+/// Computes every number for a deck. `cards` must hold a `Card` for every entry key.
+pub fn compute(entries: Vec<Entry>, cards: Map<str, Card>) -> Stats {
+    // curve
+    let mvs: Vec<(f64, u64)> = []
+    let nonland: u64 = 0
+    let mv_sum: f64 = 0.0
+    let commanders: Vec<CommanderInfo> = []
+    // colors
+    let pips = new_pips()
+    let other: Map<str, u64> = Map.new()
+    let cmd_pips = new_pips()
+    let cmd_other: Map<str, u64> = Map.new()
+    let ident_cards: Map<str, u64> = Map.new()
+    for k in 0..5 { ident_cards.insert(sub(WUBRG, k, k + 1), 0) }
+    let colorless: u64 = 0
+    let deck_ident = ""
+    let cmd_ident = ""
+    let cmd_count: u64 = 0
+    // lands
+    let lands: u64 = 0
+    let mdfc: u64 = 0
+    let basic: Map<str, u64> = Map.new()
+    let nonbasic: Vec<NamedQty> = []
+    let by_type: Map<str, u64> = Map.new()
+    // legality
+    let size: u64 = 0
+    let illegal: Vec<IllegalCard> = []
+    let dupes: Vec<NamedQty> = []
+
+    for e in entries {
+        let c = cards.get_view(e.key) ?? continue
+        size += e.qty
+        deck_ident = identity_union(deck_ident, c.color_identity)
+        if c.commander_legality != "legal" { illegal.push(IllegalCard { name: c.name.clone(), qty: e.qty, status: c.commander_legality.clone() }) }
+        if e.qty > 1 && !is_basic(c) && !c.any_number { add_named(mut dupes, c.name, e.qty) }
+        if e.commander {
+            cmd_count += e.qty
+            cmd_ident = identity_union(cmd_ident, c.color_identity)
+            commanders.push(CommanderInfo { name: c.name.clone(), mana_value: c.mana_value, pip_cost: c.pip_cost.clone() })
+            count_pips(c.pip_cost, mut cmd_pips, mut cmd_other, e.qty)
+            continue
+        }
+        if c.land == "land" {
+            lands += e.qty
+            bump(mut by_type, c.type_line, e.qty)
+            if is_basic(c) { bump(mut basic, c.name, e.qty) } else { add_named(mut nonbasic, c.name, e.qty) }
+            continue
+        }
+        if c.land == "mdfc_land" { mdfc += e.qty }
+        // a spell
+        nonland += e.qty
+        mv_sum += c.mana_value * e.qty.to_f64()
+        let found = false
+        for i in 0..mvs.len() {
+            if mvs[i].0 == c.mana_value {
+                mvs[i] = (c.mana_value, mvs[i].1 + e.qty)
+                found = true
+                break
+            }
+        }
+        if !found { mvs.push((c.mana_value, e.qty)) }
+        count_pips(c.pip_cost, mut pips, mut other, e.qty)
+        if c.color_identity.is_empty() {
+            colorless += e.qty
+        } else {
+            for k in 0..5 {
+                let col = sub(WUBRG, k, k + 1)
+                if c.color_identity.contains(col) { bump(mut ident_cards, col, e.qty) }
+            }
+        }
+    }
+
+    // sort the curve by mana value (insertion sort: a deck has a dozen distinct values)
+    for i in 1..mvs.len() {
+        let j = i
+        while j > 0 && mvs[j - 1].0 > mvs[j].0 {
+            let t = mvs[j - 1]
+            mvs[j - 1] = mvs[j]
+            mvs[j] = t
+            j -= 1
+        }
+    }
+    let counts: Map<str, u64> = Map.new()
+    for p in mvs { counts.insert(mv_key(p.0), p.1) }
+
+    let has_cmd = cmd_count > 0
+    let off: Vec<str> = []
+    if has_cmd {
+        for e in entries {
+            if e.commander { continue }
+            let c = cards.get_view(e.key) ?? continue
+            if !identity_inside(c.color_identity, cmd_ident) { off.push(c.name.clone()) }
+        }
+    }
+    let avg: Option<f64> = if nonland == 0 { .None } else { .Some(mv_sum / nonland.to_f64()) }
+    Stats {
+        curve: Curve { counts: counts, nonland_cards: nonland, average_mana_value: avg, commanders: commanders },
+        colors: Colors {
+            pips: pips, other_pips: other, identity_cards: ident_cards, colorless_identity_cards: colorless,
+            commander_pips: cmd_pips, commander_other_pips: cmd_other, deck_identity: deck_ident,
+            commander_identity: if has_cmd { .Some(cmd_ident.clone()) } else { .None },
+            off_identity: off.clone(),
+        },
+        lands: Lands {
+            land_count: lands, mdfc_land_count: mdfc, land_count_with_mdfc: lands + mdfc,
+            basic: basic, nonbasic: nonbasic, by_type_line: by_type, nonland_count: nonland,
+        },
+        legality: Legality {
+            deck_size: size, commander_count: cmd_count, size_is_100: size == 100,
+            not_commander_legal: illegal, singleton_violations: dupes, off_identity: off,
+        },
+    }
+}
+
+priv fn card(name: str, mv: f64, cost: str, type_line: str, ident: str, land: str) -> Card {
+    Card {
+        key: name_key(name), name: name.clone(), mana_value: mv, pip_cost: cost.clone(), type_line: type_line.clone(), layout: "normal",
+        color_identity: ident.clone(), commander_legality: "legal", land: land.clone(), any_number: false, fetched_at: 1000,
+        image_uri: "", back_image_uri: "", oracle_text: "", rarity: "common", set_code: "tst",
+    }
+}
+
+priv fn entry(name: str, qty: u64, cmdr: bool) -> Entry {
+    Entry { name: name.clone(), key: name_key(name), qty: qty, commander: cmdr }
+}
+
+test "pips split single colors, hybrid and phyrexian" {
+    let single = new_pips()
+    let other: Map<str, u64> = Map.new()
+    count_pips("{2}{W}{W}{U/B}{G/P}{X}{C}{2/R}", mut single, mut other, 2)
+    assert single.get("W")? == 4
+    assert single.get("C")? == 2
+    assert single.get("U")? == 0
+    assert other.get("U/B")? == 2
+    assert other.get("G/P")? == 2
+    assert other.get("2/R")? == 2
+    assert other.len() == 3
+}
+
+priv fn put(mut cards: Map<str, Card>, name: str, mv: f64, cost: str, type_line: str, ident: str, land: str) {
+    cards.insert(name_key(name), card(name, mv, cost, type_line, ident, land))
+}
+
+test "curve, colors, lands and legality of a small deck" {
+    let cards: Map<str, Card> = Map.new()
+    put(mut cards, "Atraxa", 4.0, "{G}{W}{U}{B}", "Legendary Creature", "WUBG", "")
+    put(mut cards, "Sol Ring", 1.0, "{1}", "Artifact", "", "")
+    put(mut cards, "Swords", 1.0, "{W}", "Instant", "W", "")
+    put(mut cards, "Counterspell", 2.0, "{U}{U}", "Instant", "U", "")
+    put(mut cards, "Fireblast", 6.0, "{4}{R}{R}", "Instant", "R", "")
+    put(mut cards, "Forest", 0.0, "", "Basic Land \u{2014} Forest", "G", "land")
+    put(mut cards, "Command Tower", 0.0, "", "Land", "", "land")
+    put(mut cards, "Emeria", 3.0, "{2}{W}", "Sorcery", "W", "mdfc_land")
+    put(mut cards, "Half Elf", 0.5, "{W}", "Creature", "W", "")
+    let entries: Vec<Entry> = [
+        entry("Atraxa", 1, true), entry("Sol Ring", 1, false), entry("Swords", 2, false), entry("Counterspell", 1, false),
+        entry("Fireblast", 1, false), entry("Forest", 30, false), entry("Command Tower", 1, false),
+        entry("Emeria", 1, false), entry("Half Elf", 1, false),
+    ]
+    let s = compute(entries, cards)
+    assert s.curve.nonland_cards == 7
+    assert s.curve.counts.get("0.5")? == 1
+    assert s.curve.counts.get("1")? == 3
+    assert s.curve.counts.get("3")? == 1
+    assert s.curve.counts.get("6")? == 1
+    assert s.curve.counts.keys_view()[0] == "0.5"
+    assert s.curve.commanders.len() == 1
+    // pips: Swords 2xW, Half Elf W, Emeria W, Counterspell UU, Fireblast RR
+    assert s.colors.pips.get("W")? == 4
+    assert s.colors.pips.get("U")? == 2
+    assert s.colors.pips.get("R")? == 2
+    assert s.colors.commander_pips.get("G")? == 1
+    assert s.colors.colorless_identity_cards == 1
+    assert s.colors.identity_cards.get("W")? == 4
+    assert s.colors.commander_identity == .Some("WUBG")
+    assert s.colors.off_identity.len() == 1
+    assert s.colors.off_identity[0] == "Fireblast"
+    assert s.lands.land_count == 31
+    assert s.lands.mdfc_land_count == 1
+    assert s.lands.land_count_with_mdfc == 32
+    assert s.lands.basic.get("Forest")? == 30
+    assert s.lands.nonbasic.len() == 1
+    assert s.legality.deck_size == 39
+    assert !s.legality.size_is_100
+    assert s.legality.singleton_violations.len() == 1
+    assert s.legality.singleton_violations[0].name == "Swords"
+}

@@ -1,0 +1,349 @@
+namespace marduk
+
+@derive(std.Json)
+pub struct Unknown {
+    pub name: str
+    /// `not_found`: Scryfall does not know this name. `not_fetched`: Scryfall could not be asked; it is retried on the next request.
+    pub reason: str
+}
+
+/// Where a saved snapshot came from, so the caller can say how old it is and whether it matches the list as it is now.
+@derive(std.Json)
+pub struct Provenance {
+    pub list_version: i64
+    pub current_list_version: i64
+    pub matches_current_list: bool
+    pub computed_at: str
+    pub cards_as_of: str
+}
+
+@derive(std.Json)
+pub struct Saved {
+    pub distinct_cards: u64
+    pub total_cards: u64
+    pub commanders: Vec<str>
+    pub ignored_sideboard_cards: u64
+    pub unparsed_lines: Vec<str>
+    pub list_changed: bool
+}
+
+/// The answer to every deck tool. `status` is `complete` when every card was known and the numbers were computed
+/// just now from the current list, or `incomplete` when some cards are unknown: then no new numbers exist, and
+/// `snapshot` (when there is one) holds the last complete numbers for the list version it names.
+@derive(std.Json)
+pub struct Reply {
+    pub deck_id: str
+    pub deck_name: str
+    pub list_version: i64
+    /// A page for studying this deck, to open in a browser on this machine.
+    pub view_url: str
+    pub status: str
+    @std.Json(omit_empty)
+    pub cards_as_of: Option<str>
+    /// `scryfall`, `cache` or `snapshot`: where the card data behind the numbers came from this time.
+    pub data_from: str
+    @std.Json(omit_empty)
+    pub scryfall_error: Option<str>
+    @std.Json(omit_empty)
+    pub unknown_cards: Vec<Unknown>
+    @std.Json(omit_empty)
+    pub snapshot: Option<Provenance>
+    @std.Json(omit_empty)
+    pub note: Option<str>
+    @std.Json(omit_empty)
+    pub saved: Option<Saved>
+    @std.Json(omit_empty)
+    pub curve: Option<Curve>
+    @std.Json(omit_empty)
+    pub colors: Option<Colors>
+    @std.Json(omit_empty)
+    pub lands: Option<Lands>
+    @std.Json(omit_empty)
+    pub legality: Option<Legality>
+}
+
+@derive(std.Json)
+pub struct SnapshotInfo {
+    pub list_version: i64
+    pub computed_at: str
+    pub cards_as_of: str
+    pub matches_current_list: bool
+}
+
+@derive(std.Json)
+pub struct DeckSummary {
+    pub deck_id: str
+    pub name: str
+    pub list_version: i64
+    pub updated_at: str
+    pub commanders: Vec<str>
+    pub total_cards: u64
+    @std.Json(omit_empty)
+    pub snapshot: Option<SnapshotInfo>
+}
+
+@derive(std.Json)
+pub struct DeckList {
+    pub decks: Vec<DeckSummary>
+}
+
+@derive(std.Json)
+pub struct ApiError {
+    pub error: str
+    pub message: str
+}
+
+/// Which parts of the numbers a tool wants.
+@derive(Copy, Eq)
+pub enum Want {
+    Curve
+    Colors
+    Lands
+    All
+}
+
+/// Cached cards older than this are fetched again; if Scryfall can't be reached the old copy is used and dated.
+pub const CACHE_MAX_AGE_SECS: i64 = 30 * 24 * 3600
+
+/// Where clients should call the tools: the tailnet address when the tools port is shared, else loopback.
+pub fn tools_base() -> str needs { sql.Db } fails { sql.Error } {
+    meta_get("tools_url")? ?? "http://127.0.0.1:${PORT}"
+}
+
+pub fn iso(secs: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: secs * 1_000_000_000 })
+}
+
+priv fn pick(mut r: Reply, s: Stats, want: Want, with_legality: bool) {
+    if want == Want.Curve || want == Want.All { r.curve = .Some(s.curve.clone()) }
+    if want == Want.Colors || want == Want.All { r.colors = .Some(s.colors.clone()) }
+    if want == Want.Lands || want == Want.All { r.lands = .Some(s.lands.clone()) }
+    if with_legality { r.legality = .Some(s.legality.clone()) }
+}
+
+priv fn blank_reply(deck: DeckRow, base: str) -> Reply {
+    Reply {
+        deck_id: deck.id.clone(), deck_name: deck.name.clone(), list_version: deck.version, view_url: "$base/decks/${deck.id}", status: "incomplete",
+        cards_as_of: .None, data_from: "cache", scryfall_error: .None, unknown_cards: [], snapshot: .None, note: .None,
+        saved: .None, curve: .None, colors: .None, lands: .None, legality: .None,
+    }
+}
+
+/// Answers one deck question. Cards missing from the cache are fetched from Scryfall (and cached for every deck); if
+/// any stay unknown, the last complete snapshot is returned with its date and the list of unknown cards, never an estimate.
+pub fn analyze(deck: DeckRow, want: Want, with_legality: bool) -> Reply needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error } {
+    let parsed = parse_decklist(deck.list_text)
+    let keys: Vec<str> = parsed.entries.map { e => e.key.clone() }
+    let cards = cards_get(keys.clone())?
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let missing: Vec<(str, str)> = []
+    for e in parsed.entries {
+        if cards.get_view(e.key) is .Some(c) {
+            if now - c.fetched_at > CACHE_MAX_AGE_SECS { missing.push((e.name.clone(), e.key.clone())) }
+        } else {
+            missing.push((e.name.clone(), e.key.clone()))
+        }
+    }
+    let report = FetchReport { requested: 0, fetched: 0, not_found: [], failed: [], error: .None }
+    if !missing.is_empty() { report = fetch_missing(missing.clone()) }
+    if report.fetched > 0 { cards = cards_get(keys.clone())? }
+
+    let unknown: Vec<Unknown> = []
+    for e in parsed.entries {
+        if !cards.contains(e.key) {
+            let why = if report.not_found.contains(e.key) { "not_found" } else { "not_fetched" }
+            unknown.push(Unknown { name: e.name.clone(), reason: why })
+        }
+    }
+    let base = meta_get("public_url")? ?? "http://127.0.0.1:${PORT}"
+    let r = blank_reply(deck.clone(), base)
+    r.scryfall_error = report.error.clone()
+    if unknown.is_empty() && !parsed.entries.is_empty() {
+        let stats = compute(parsed.entries.clone(), cards.clone())
+        let as_of = now
+        for e in parsed.entries {
+            if cards.get_view(e.key) is .Some(c) {
+                if c.fetched_at < as_of { as_of = c.fetched_at }
+            }
+        }
+        snapshot_put(SnapshotRow {
+            deck_id: deck.id.clone(), list_version: deck.version, computed_at: now, as_of: as_of, stats_json: std.json.encode(stats.clone()),
+        })?
+        r.status = "complete"
+        r.cards_as_of = .Some(iso(as_of))
+        r.data_from = if report.fetched > 0 { "scryfall" } else { "cache" }
+        r.note = .Some("Legality is as of cards_as_of, the oldest cache date among the deck's cards; it is not a live check.")
+        if as_of < now - CACHE_MAX_AGE_SECS {
+            r.note = .Some("Some cards are older than 30 days and could not be refreshed from Scryfall, so the cached data was used. Legality is as of cards_as_of; it is not a live check.")
+        }
+        pick(mut r, stats, want, with_legality)
+        return r
+    }
+    r.unknown_cards = unknown
+    r.data_from = "none"
+    if parsed.entries.is_empty() {
+        r.note = .Some("The saved list has no cards.")
+        return r
+    }
+    r.note = .Some("Some cards are unknown, so no new numbers were computed.")
+    if snapshot_get(deck.id)? is .Some(snap) {
+        if (try std.json.decode<Stats>(snap.stats_json)) is .Ok(stats) {
+            r.data_from = "snapshot"
+            r.snapshot = .Some(Provenance {
+                list_version: snap.list_version, current_list_version: deck.version, matches_current_list: snap.list_version == deck.version,
+                computed_at: iso(snap.computed_at), cards_as_of: iso(snap.as_of),
+            })
+            r.cards_as_of = .Some(iso(snap.as_of))
+            r.note = .Some("Some cards are unknown, so these numbers are the last saved snapshot, not the current list. See snapshot for its date and list version.")
+            pick(mut r, stats, want, with_legality)
+        }
+    }
+    r
+}
+
+/// A request the caller got wrong, with the HTTP status it deserves.
+pub struct Rejected {
+    pub status: u16
+    pub error: str
+    pub message: str
+}
+
+priv fn slug(s: str) -> str {
+    let out = ""
+    let dash = true
+    for i in 0..s.len() {
+        let b = std.text.ascii_lower(s.byte(i))
+        if std.text.is_ascii_alnum(b) {
+            out.push(sub(std.text.lower(s), i, i + 1))
+            dash = false
+        } else if !dash {
+            out.push("-")
+            dash = true
+        }
+        if out.len() >= 40 { break }
+    }
+    let t: str = if out.ends_with("-") { sub(out, 0, out.len() - 1).clone() } else { out.clone() }
+    if t.is_empty() { "deck" } else { t }
+}
+
+priv fn free_id(base: str) -> str needs { sql.Db } fails { sql.Error } {
+    if deck_get(base)?.is_none() { return base.clone() }
+    for n in 2..1000 {
+        let candidate = "$base-$n"
+        if deck_get(candidate)?.is_none() { return candidate }
+    }
+    "$base-x"
+}
+
+priv fn commander_names(entries: Vec<Entry>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in entries {
+        if e.commander { out.push(e.name.clone()) }
+    }
+    out
+}
+
+priv fn total_cards(entries: Vec<Entry>) -> u64 {
+    let n: u64 = 0
+    for e in entries { n += e.qty }
+    n
+}
+
+/// Saves a decklist and answers with its numbers and legality. With `deck_id` the list replaces that deck's list (a changed
+/// list becomes a new list version and gets a new snapshot); without it a new deck is made, named after its commanders unless `name` says otherwise.
+pub fn save_deck(list_text: str, name: Option<str>, deck_id: Option<str>) -> Reply needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
+    let parsed = parse_decklist(list_text)
+    if parsed.entries.is_empty() {
+        fail Rejected { status: 400, error: "empty_decklist", message: "No cards could be read from the decklist. Send one card per line, like `1 Sol Ring`, and mark the commander." }
+    }
+    let cmdrs = commander_names(parsed.entries)
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let id: str = ""
+    let deck_name: str = ""
+    if deck_id is .Some(given) {
+        let .Some(old) = deck_get(given)? else {
+            fail Rejected { status: 404, error: "deck_not_found", message: "No saved deck has the deck_id `$given`. Omit deck_id to save a new deck." }
+        }
+        id = given.clone()
+        deck_name = name.clone() ?? old.name.clone()
+    } else {
+        deck_name = name.clone() ?? (if cmdrs.is_empty() { "deck" } else { std.text.join(cmdrs.clone(), " + ") })
+        id = free_id(slug(deck_name))?
+    }
+    let before = deck_get(id)?
+    let row = deck_put(id, deck_name, list_text, now)?
+    let changed = if before is .Some(old) { old.list_text != list_text } else { true }
+    let r = analyze(row, Want.All, true)?
+    r.saved = .Some(Saved {
+        distinct_cards: parsed.entries.len(), total_cards: total_cards(parsed.entries), commanders: cmdrs.clone(),
+        ignored_sideboard_cards: parsed.ignored, unparsed_lines: parsed.unparsed.clone(), list_changed: changed,
+    })
+    if cmdrs.is_empty() {
+        r.note = .Some("No commander was marked, so color identity and legality checks cannot use one. Put the commander under a `Commander` header or add *CMDR* to its line, then save again with this deck_id. ${r.note.clone() ?? ""}")
+    }
+    r
+}
+
+/// The numbers one tool asks for, for a saved deck.
+pub fn deck_numbers(deck_id: str, want: Want) -> Reply needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
+    let .Some(row) = deck_get(deck_id)? else {
+        fail Rejected { status: 404, error: "deck_not_found", message: "No saved deck has the deck_id `$deck_id`. Use list_decks to see saved decks." }
+    }
+    analyze(row, want, false)?
+}
+
+@derive(std.Json)
+pub struct DeleteReply {
+    pub deck_id: str
+    pub deck_name: str
+    pub commanders: Vec<str>
+    pub total_cards: u64
+    pub deleted: bool
+    pub view_url: str
+    pub note: str
+}
+
+priv fn delete_reply(d: DeckRow, deleted: bool, note: str) -> DeleteReply needs { sql.Db } fails { sql.Error } {
+    let parsed = parse_decklist(d.list_text)
+    let base = meta_get("public_url")? ?? "http://127.0.0.1:${PORT}"
+    DeleteReply {
+        deck_id: d.id.clone(), deck_name: d.name.clone(), commanders: commander_names(parsed.entries), total_cards: total_cards(parsed.entries),
+        deleted: deleted, view_url: "$base/decks/${d.id}", note: note.clone(),
+    }
+}
+
+/// The agent's side of deleting: it never deletes. It describes the deck and points at the page, where the person confirms with a click.
+pub fn delete_deck(deck_id: str) -> DeleteReply needs { sql.Db } fails { sql.Error, Rejected } {
+    let .Some(d) = deck_get(deck_id)? else {
+        fail Rejected { status: 404, error: "deck_not_found", message: "No saved deck has the deck_id `$deck_id`. Use list_decks to see saved decks." }
+    }
+    delete_reply(d, false, "Nothing was deleted, and this tool cannot delete. Tell the user the deck's name, commander and card count, and give them view_url: the page has a Delete deck button that asks them to confirm.")?
+}
+
+/// The person's side: called by the deck page's confirm dialog. Removes the deck and its snapshot; the cards stay cached for other decks.
+pub fn remove_deck(deck_id: str) -> DeleteReply needs { sql.Db } fails { sql.Error, Rejected } {
+    let .Some(d) = deck_get(deck_id)? else {
+        fail Rejected { status: 404, error: "deck_not_found", message: "No saved deck has the deck_id `$deck_id`." }
+    }
+    deck_delete(d.id.clone())?
+    delete_reply(d, true, "Deleted. The deck page link no longer works. Cards stay cached for other decks.")?
+}
+
+/// Every saved deck, from the database alone (no Scryfall request).
+pub fn list_decks() -> DeckList needs { sql.Db } fails { sql.Error } {
+    let out: Vec<DeckSummary> = []
+    for d in deck_list()? {
+        let parsed = parse_decklist(d.list_text)
+        let snap: Option<SnapshotInfo> = .None
+        if snapshot_get(d.id)? is .Some(s) {
+            snap = .Some(SnapshotInfo {
+                list_version: s.list_version, computed_at: iso(s.computed_at), cards_as_of: iso(s.as_of), matches_current_list: s.list_version == d.version,
+            })
+        }
+        out.push(DeckSummary {
+            deck_id: d.id.clone(), name: d.name.clone(), list_version: d.version, updated_at: iso(d.updated_at),
+            commanders: commander_names(parsed.entries), total_cards: total_cards(parsed.entries), snapshot: snap,
+        })
+    }
+    DeckList { decks: out }
+}

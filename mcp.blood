@@ -1,0 +1,117 @@
+namespace marduk
+
+// MCP over HTTP (streamable, one JSON response per POST, no server-side session).
+// The tools are the same six as in `/utcp`: the catalog is built from `specs()`, so names,
+// descriptions and input schemas are the manual's own.
+
+pub const SERVER_NAME: str = "marduk"
+pub const SERVER_VERSION: str = "0.1.0"
+
+@derive(std.Json)
+priv struct Probe { method: Option<str> }
+
+priv const INIT_FRAME: str = r##"{"jsonrpc":"2.0","id":"marduk-init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"stateless-http","version":"0"}}}"##
+priv const INITIALIZED_FRAME: str = r##"{"jsonrpc":"2.0","method":"notifications/initialized"}"##
+
+priv fn build_catalog() -> mcp.Catalog fails { mcp.Error } {
+    let tools: Vec<mcp.Tool> = []
+    for s in specs() {
+        let schema = mcp.Schema.parse(spec_inputs(s.clone()))?
+        tools.push(mcp.Tool.new(s.name.clone(), spec_description(s.clone()), move schema))
+    }
+    mcp.Catalog.new(tools: tools)?
+}
+
+/// Answers one MCP message. No session is kept: a request that is not `initialize` is preceded by
+/// a silent handshake. `None` for notifications (HTTP 202).
+pub fn mcp_exchange(message: [u8]) -> Option<str> needs { sql.Db, http.Client, std.sys.Clock } fails { mcp.Error } {
+    let session = mcp.Session.new(mcp.Session.Config.new(SERVER_NAME.clone(), SERVER_VERSION.clone()), build_catalog()?)?
+    let probe = try std.json.decode_bytes<Probe>(message)
+    let method: str = match probe {
+        .Ok(p) => p.method ?? "",
+        .Err(_) => "",
+    }
+    if method != "initialize" && method != "" && method != "notifications/initialized" && method != "ping" {
+        let _ = session.feed(INIT_FRAME)
+        let _ = session.take_outbound()
+        let _ = session.feed(INITIALIZED_FRAME)
+        let _ = session.take_outbound()
+    }
+    if session.feed(message) is .Some(event) {
+        match move event {
+            .CallTool(call) => {
+                let result = tool_result(call.name, call.arguments_raw)
+                let _ = session.reply_tool(call.id, move result)
+            },
+            _ => (),
+        }
+    }
+    let frames = session.take_outbound()
+    let reply: Option<str> = .None
+    for f in frames {
+        if reply.is_none() {
+            let text = try f.bytes.to_str()
+            match text {
+                .Ok(t) => reply = .Some(t),
+                .Err(_) => (),
+            }
+        }
+    }
+    reply
+}
+
+priv fn failed(error: str, message: str) -> mcp.Tool.Result {
+    mcp.Tool.Result.error("$error: $message")
+}
+
+priv fn want_deck(name: str, g: Given, want: Want) -> mcp.Tool.Result needs { sql.Db, http.Client, std.sys.Clock } {
+    let .Some(id) = g.deck_id.clone() else {
+        return failed("missing_deck_id", "$name needs `deck_id`. Use list_decks to find one.")
+    }
+    try { mcp.Tool.Result.text(std.json.encode(deck_numbers(id, want)?)) } catch {
+        Rejected { error, message, .. } => failed(error, message),
+        e => failed("storage", "The deck database failed: $e"),
+    }
+}
+
+priv fn tool_result(name: str, args: str) -> mcp.Tool.Result needs { sql.Db, http.Client, std.sys.Clock } {
+    let g = given_from_body(args)
+    if name == "list_decks" {
+        try { mcp.Tool.Result.text(std.json.encode(list_decks()?)) } catch { e => failed("storage", "The deck database failed: $e") }
+    } else if name == "save_deck" {
+        let .Some(list) = g.decklist.clone() else {
+            return failed("missing_decklist", "save_deck needs `decklist`: the whole list, one `1 Card Name` per line, with the commander marked.")
+        }
+        try { mcp.Tool.Result.text(std.json.encode(save_deck(list, g.name.clone(), g.deck_id.clone())?)) } catch {
+            Rejected { error, message, .. } => failed(error, message),
+            e => failed("storage", "The deck database failed: $e"),
+        }
+    } else if name == "delete_deck" {
+        let .Some(id) = g.deck_id.clone() else {
+            return failed("missing_deck_id", "delete_deck needs `deck_id`. Use list_decks to find one.")
+        }
+        try { mcp.Tool.Result.text(std.json.encode(delete_deck(id)?)) } catch {
+            Rejected { error, message, .. } => failed(error, message),
+            e => failed("storage", "The deck database failed: $e"),
+        }
+    } else if name == "get_curve" {
+        want_deck(name, g, Want.Curve)
+    } else if name == "get_colors" {
+        want_deck(name, g, Want.Colors)
+    } else if name == "get_lands" {
+        want_deck(name, g, Want.Lands)
+    } else {
+        mcp.Tool.Result.error("no tool named '$name'")
+    }
+}
+
+pub fn run_mcp(req: http.Request) -> http.Response needs { sql.Db, http.Client, std.sys.Clock } {
+    try {
+        match mcp_exchange(req.body_bytes())? {
+            .Some(text) => http.Response.text(200, text).with_content_type("application/json"),
+            .None => http.Response.empty(202),
+        }
+    } catch {
+        mcp.Error { message, .. } => http.Response.json(500, ApiError { error: "mcp".clone(), message: "the MCP endpoint failed: ${message}" }),
+    }
+}

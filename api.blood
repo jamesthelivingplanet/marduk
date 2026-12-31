@@ -1,0 +1,168 @@
+namespace marduk
+
+priv const R_MANUAL: u32 = 1
+priv const R_SAVE: u32 = 2
+priv const R_CURVE: u32 = 3
+priv const R_COLORS: u32 = 4
+priv const R_LANDS: u32 = 5
+priv const R_LIST: u32 = 6
+priv const R_HEALTH: u32 = 7
+priv const R_VIEW: u32 = 8
+priv const R_DELETE: u32 = 9
+priv const R_REMOVE: u32 = 10
+priv const R_MCP: u32 = 11
+priv const R_MCP_OTHER: u32 = 12
+priv const R_MCP_DELETE: u32 = 13
+
+/// The fields a tool may be given. They arrive as the JSON body, or (when a client sends plain arguments) in the query string.
+@derive(std.Json)
+priv struct Args {
+    deck_id: Option<str>
+    name: Option<str>
+    decklist: Option<str>
+    body: Option<Inner>
+}
+
+@derive(std.Json)
+priv struct Inner {
+    deck_id: Option<str>
+    name: Option<str>
+    decklist: Option<str>
+}
+
+pub struct Given {
+    pub deck_id: Option<str>
+    pub name: Option<str>
+    pub decklist: Option<str>
+}
+
+priv fn non_empty(v: Option<str>) -> Option<str> {
+    if v is .Some(s) {
+        if !s.trim().is_empty() { return .Some(s.clone()) }
+    }
+    .None
+}
+
+/// The tool arguments in a JSON text: flat fields, or nested under `body`.
+pub fn given_from_body(body: str) -> Given {
+    let g = Given { deck_id: .None, name: .None, decklist: .None }
+    if !body.trim().is_empty() {
+        if (try std.json.decode<Args>(body)) is .Ok(a) {
+            g.deck_id = non_empty(a.deck_id.clone())
+            g.name = non_empty(a.name.clone())
+            g.decklist = non_empty(a.decklist.clone())
+            if a.body is .Some(inner) {
+                if g.deck_id.is_none() { g.deck_id = non_empty(inner.deck_id.clone()) }
+                if g.name.is_none() { g.name = non_empty(inner.name.clone()) }
+                if g.decklist.is_none() { g.decklist = non_empty(inner.decklist.clone()) }
+            }
+        }
+    }
+    g
+}
+
+priv fn read_args(req: http.Request) -> Given {
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    let g = given_from_body(body)
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    let pairs = http.Form.parse(query)
+    if g.deck_id.is_none() { g.deck_id = non_empty(http.Form.get_cloned(pairs, "deck_id")) }
+    if g.name.is_none() { g.name = non_empty(http.Form.get_cloned(pairs, "name")) }
+    if g.decklist.is_none() { g.decklist = non_empty(http.Form.get_cloned(pairs, "decklist")) }
+    g
+}
+
+priv fn problem(status: u16, error: str, message: str) -> http.Response {
+    http.Response.json(status, ApiError { error: error.clone(), message: message.clone() })
+}
+
+priv fn deck_tool(g: Given, want: Want) -> http.Response needs { sql.Db, http.Client, std.sys.Clock } {
+    let .Some(id) = g.deck_id.clone() else {
+        return problem(400, "missing_deck_id", "This tool needs `deck_id` in its arguments. Use list_decks to find one.")
+    }
+    let r = try { http.Response.json(200, deck_numbers(id, want)?) } catch {
+        Rejected { status, error, message } => problem(status, error, message),
+        e => problem(500, "storage", "The deck database failed: $e"),
+    }
+    r
+}
+
+/// The UTCP tool API: `GET /utcp` serves the manual, `POST /tools/<name>` runs one tool.
+layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/utcp", R_MANUAL)?
+        b.add(.Get, "/healthz", R_HEALTH)?
+        b.add(.Get, "/decks/{id}", R_VIEW)?
+        b.add(.Post, "/tools/save_deck", R_SAVE)?
+        b.add(.Post, "/tools/get_curve", R_CURVE)?
+        b.add(.Post, "/tools/get_colors", R_COLORS)?
+        b.add(.Post, "/tools/get_lands", R_LANDS)?
+        b.add(.Post, "/tools/list_decks", R_LIST)?
+        b.add(.Post, "/tools/delete_deck", R_DELETE)?
+        b.add(.Post, "/decks/{id}/delete", R_REMOVE)?
+        b.add(.Post, "/mcp", R_MCP)?
+        b.add(.Get, "/mcp", R_MCP_OTHER)?
+        b.add(.Delete, "/mcp", R_MCP_DELETE)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        match req.route_id {
+            R_MANUAL => {
+                let base: Option<str> = try { tools_base()? }
+                http.Response.text(200, manual_json(base ?? "http://127.0.0.1:${PORT}")).with_content_type("application/json")
+            },
+            R_HEALTH => http.Response.text(200, "ok\n"),
+            R_VIEW => {
+                let id = req.param(0) ?? ""
+                try {
+                    http.Response.text(200, deck_view(id)?)
+                        .with_content_type("text/html; charset=utf-8")
+                        .with_header("Content-Security-Policy", "default-src 'none'; img-src https://cards.scryfall.io data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'")
+                } catch {
+                    Rejected { status, error, message } => http.Response.text(status, message.clone()),
+                    e => http.Response.text(500, "The deck database failed: $e"),
+                }
+            },
+            R_LIST => try { http.Response.json(200, list_decks()?) } catch { e => problem(500, "storage", "The deck database failed: $e") },
+            R_SAVE => {
+                let g = read_args(req)
+                let .Some(list) = g.decklist.clone() else {
+                    return problem(400, "missing_decklist", "save_deck needs `decklist`: the whole list, one `1 Card Name` per line, with the commander marked.")
+                }
+                try { http.Response.json(200, save_deck(list, g.name.clone(), g.deck_id.clone())?) } catch {
+                    Rejected { status, error, message } => problem(status, error, message),
+                    e => problem(500, "storage", "The deck database failed: $e"),
+                }
+            },
+            R_DELETE => {
+                let g = read_args(req)
+                let .Some(id) = g.deck_id.clone() else {
+                    return problem(400, "missing_deck_id", "delete_deck needs `deck_id`. Use list_decks to find one.")
+                }
+                try { http.Response.json(200, delete_deck(id)?) } catch {
+                    Rejected { status, error, message } => problem(status, error, message),
+                    e => problem(500, "storage", "The deck database failed: $e"),
+                }
+            },
+            R_REMOVE => {
+                // Only the deck page's confirm dialog sends this header. A browser won't add it to a cross-site form post.
+                let flag = req.header("x-marduk") ?? ""
+                if flag != "delete" {
+                    return problem(403, "forbidden", "Deleting a deck is done from its page, with the Delete deck button.")
+                }
+                let id = req.param(0) ?? ""
+                try { http.Response.json(200, remove_deck(id)?) } catch {
+                    Rejected { status, error, message } => problem(status, error, message),
+                    e => problem(500, "storage", "The deck database failed: $e"),
+                }
+            },
+            R_MCP => run_mcp(req),
+            R_MCP_OTHER | R_MCP_DELETE => problem(405, "method_not_allowed", "This MCP endpoint answers POST only.").with_header("Allow", "POST"),
+            R_CURVE => deck_tool(read_args(req), Want.Curve),
+            R_COLORS => deck_tool(read_args(req), Want.Colors),
+            R_LANDS => deck_tool(read_args(req), Want.Lands),
+            _ => problem(404, "not_found", "No such route."),
+        }
+    }
+}

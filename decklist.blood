@@ -1,0 +1,249 @@
+namespace marduk
+
+/// One distinct card of a decklist, with its summed quantity.
+pub struct Entry {
+    pub name: str
+    pub key: str
+    pub qty: u64
+    pub commander: bool
+}
+
+/// A parsed decklist. `ignored` counts cards in sideboard-like sections, which never count toward
+/// the deck; `unparsed` keeps the lines that could not be read so nothing is dropped silently.
+pub struct ParsedDeck {
+    pub entries: Vec<Entry>
+    pub ignored: u64
+    pub unparsed: Vec<str>
+}
+
+@derive(Copy, Eq)
+priv enum Section {
+    Main
+    Commander
+    Ignored
+}
+
+/// The lookup key of a card name: lower case, single spaces, straight apostrophes.
+pub fn name_key(name: str) -> str {
+    let low = std.text.lower(name.replace("\u{2019}", "'").replace("\u{2018}", "'"))
+    let parts = low.split(" ")
+    let kept: Vec<str> = parts.filter { p => !p.is_empty() }
+    std.text.join(kept, " ")
+}
+
+priv fn sub(s: str, from: u64, to: u64) -> str { s[from..to] }
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\t' }
+
+priv fn rfind_byte(s: str, target: u8) -> Option<u64> {
+    let n = s.len()
+    for k in 0..n {
+        let i = n - 1 - k
+        if s.byte(i) == target { return .Some(i) }
+    }
+    .None
+}
+
+/// A section header such as `Commander`, `// Deck`, `Sideboard:` or `Commander (1)`.
+priv fn section_of(raw: str) -> Option<Section> {
+    let low = std.text.lower(raw.trim())
+    let s: str = if low.ends_with(":") { sub(low, 0, low.len() - 1).trim() } else { low }
+    let t: str = if s.ends_with(")") {
+        let open = s.find("(") ?? s.len()
+        sub(s, 0, open).trim()
+    } else { s }
+    if t == "commander" || t == "commanders" || t == "command zone" { return .Some(Section.Commander) }
+    if t == "deck" || t == "mainboard" || t == "main" || t == "main deck" || t == "maindeck" { return .Some(Section.Main) }
+    if t == "sideboard" || t == "side" || t == "maybeboard" || t == "maybe" || t == "considering" || t == "companion" || t == "tokens" || t == "token" || t == "acquire" {
+        return .Some(Section.Ignored)
+    }
+    .None
+}
+
+priv fn all_alnum(s: str) -> bool {
+    for i in 0..s.len() {
+        if !std.text.is_ascii_alnum(s.byte(i)) { return false }
+    }
+    true
+}
+
+/// `(SET)` as exported by Moxfield, Archidekt and MTG Arena.
+priv fn is_set_token(tok: str) -> bool {
+    let n = tok.len()
+    if n < 4 || n > 8 { return false }
+    if tok.byte(0) != '(' || tok.byte(n - 1) != ')' { return false }
+    all_alnum(sub(tok, 1, n - 1))
+}
+
+priv fn is_collector_token(tok: str) -> bool {
+    if tok.is_empty() || tok.len() > 10 { return false }
+    var_has_digit(tok)
+}
+
+priv fn var_has_digit(tok: str) -> bool {
+    for i in 0..tok.len() {
+        if is_digit(tok.byte(i)) { return true }
+    }
+    false
+}
+
+/// Removes export decorations from the end of a card line, repeatedly: `*CMDR*`, `*F*`, `[Commander{top}]`,
+/// `^Have,#37d67a^`, `#tag` and a `(SET) 123` printing. Returns the bare name and whether a marker
+/// said the card is a commander.
+priv fn clean_name(raw: str) -> (str, bool) {
+    let name: str = raw.trim()
+    let cmdr: bool = false
+    let changed: bool = true
+    while changed {
+        changed = false
+        let low = std.text.lower(name)
+        if low.ends_with("*cmdr*") {
+            name = sub(name, 0, name.len() - 6).trim()
+            cmdr = true
+            changed = true
+        } else if low.ends_with("*f*") || low.ends_with("*e*") {
+            name = sub(name, 0, name.len() - 3).trim()
+            changed = true
+        } else if low.ends_with("]") {
+            if rfind_byte(name, '[') is .Some(open) {
+                let inner = sub(low, open, low.len())
+                if inner.contains("commander") || inner.contains("cmdr") { cmdr = true }
+                name = sub(name, 0, open).trim()
+                changed = true
+            }
+        } else if low.ends_with("^") && name.len() > 1 {
+            if rfind_byte(sub(name, 0, name.len() - 1), '^') is .Some(open) {
+                name = sub(name, 0, open).trim()
+                changed = true
+            }
+        } else {
+            let toks: Vec<str> = name.split(" ").filter { p => !p.is_empty() }
+            let n = toks.len()
+            if n >= 2 && toks[n - 1].byte(0) == '#' {
+                name = std.text.join(toks.slice(0, n - 1), " ")
+                changed = true
+            } else if n >= 3 && is_set_token(toks[n - 2]) && is_collector_token(toks[n - 1]) {
+                name = std.text.join(toks.slice(0, n - 2), " ")
+                changed = true
+            } else if n >= 2 && is_set_token(toks[n - 1]) && toks[n - 1] == std.text.upper(toks[n - 1]) {
+                name = std.text.join(toks.slice(0, n - 1), " ")
+                changed = true
+            }
+        }
+    }
+    (name, cmdr)
+}
+
+priv fn add_entry(mut out: Vec<Entry>, name: str, qty: u64, commander: bool) {
+    let key = name_key(name)
+    for i in 0..out.len() {
+        if out[i].key == key {
+            out[i].qty += qty
+            if commander { out[i].commander = true }
+            return
+        }
+    }
+    out.push(Entry { name: name.clone(), key: key, qty: qty, commander: commander })
+}
+
+/// Reads a decklist: `1 Card Name` lines (also `1x`, a bare name, or a trailing `(SET) 123`). A card is a
+/// commander when it sits under a `Commander` header (up to the next header or blank line) or carries
+/// `*CMDR*` / `[Commander]`. Sideboard-like sections are counted in `ignored` and otherwise skipped.
+pub fn parse_decklist(text: str) -> ParsedDeck {
+    let entries: Vec<Entry> = []
+    let unparsed: Vec<str> = []
+    let ignored: u64 = 0
+    let section: Section = Section.Main
+    for raw in text.replace("\r", "").split("\n") {
+        let line = raw.trim()
+        if line.is_empty() {
+            if section == Section.Commander { section = Section.Main }
+            continue
+        }
+        let head: str = if line.starts_with("//") { sub(line, 2, line.len()).trim() } else { line.clone() }
+        if section_of(head) is .Some(s) {
+            section = s
+            continue
+        }
+        if line.starts_with("//") || line.starts_with("#") { continue }
+        let this_section = section
+        let body: str = line.clone()
+        if std.text.lower(line).starts_with("sb:") {
+            this_section = Section.Ignored
+            body = sub(line, 3, line.len()).trim()
+        }
+        // quantity
+        let n = body.len()
+        let i: u64 = 0
+        while i < n && is_digit(body.byte(i)) { i += 1 }
+        let qty: u64 = 1
+        let rest: str = body.clone()
+        if i > 0 {
+            let j = i
+            if j < n && (body.byte(j) == 'x' || body.byte(j) == 'X') { j += 1 }
+            if j < n && is_space(body.byte(j)) {
+                qty = std.text.parse_u64(sub(body, 0, i)) ?? 0
+                rest = sub(body, j, n).trim()
+            } else if j >= n {
+                unparsed.push(line)
+                continue
+            }
+        }
+        let (name, marked) = clean_name(rest)
+        if name.is_empty() || qty == 0 {
+            unparsed.push(line)
+            continue
+        }
+        if this_section == Section.Ignored {
+            ignored += qty
+        } else {
+            add_entry(mut entries, name, qty, marked || this_section == Section.Commander)
+        }
+    }
+    ParsedDeck { entries: entries, ignored: ignored, unparsed: unparsed }
+}
+
+test "plain list with quantities" {
+    let d = parse_decklist("1 Sol Ring\n3x Island\nArcane Signet\n")
+    assert d.entries.len() == 3
+    assert d.entries[1].qty == 3
+    assert d.entries[2].name == "Arcane Signet"
+    assert d.entries[2].qty == 1
+}
+
+test "commander header, blank line ends it" {
+    let d = parse_decklist("Commander\n1 Atraxa, Praetors' Voice\n\n1 Sol Ring\n")
+    assert d.entries[0].commander
+    assert !d.entries[1].commander
+}
+
+test "commander markers and partners" {
+    let d = parse_decklist("1 Thrasios, Triton Hero *CMDR*\n1 Tymna the Weaver [Commander{top}]\n1 Sol Ring\n")
+    assert d.entries[0].commander
+    assert d.entries[0].name == "Thrasios, Triton Hero"
+    assert d.entries[1].commander
+    assert d.entries[1].name == "Tymna the Weaver"
+    assert !d.entries[2].commander
+}
+
+test "set codes, foil flags, tags and double faced names" {
+    let d = parse_decklist("1x Sol Ring (c21) 263 *F*\n1 Delver of Secrets // Insectile Aberration (ISD) 51\n1 Hazmat Suit (Used)\n1 Cultivate ^Have,#37d67a^\n")
+    assert d.entries[0].name == "Sol Ring"
+    assert d.entries[1].name == "Delver of Secrets // Insectile Aberration"
+    assert d.entries[2].name == "Hazmat Suit (Used)"
+    assert d.entries[3].name == "Cultivate"
+}
+
+test "sideboard is ignored, repeated lines merge, odd lines are kept" {
+    let d = parse_decklist("// Deck\n1 Island\n1 Island\n// Sideboard\n2 Opt\nSB: 1 Brainstorm\n12\n")
+    assert d.entries.len() == 1
+    assert d.entries[0].qty == 2
+    assert d.ignored == 3
+    assert d.unparsed.len() == 1
+}
+
+test "keys fold case, spacing and curly apostrophes" {
+    assert name_key("Atraxa,  Praetors\u{2019} Voice") == "atraxa, praetors' voice"
+}

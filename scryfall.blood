@@ -1,0 +1,207 @@
+namespace marduk
+
+/// Scryfall allows 10 requests a second on its API; we leave 100 ms between requests.
+pub const BATCH_SIZE: u64 = 75
+priv const SPACING_MS: i64 = 100
+priv const COLLECTION_URL: str = "https://api.scryfall.com/cards/collection"
+/// Scryfall requires a descriptive User-Agent and an Accept header on every API request.
+priv const USER_AGENT: str = "marduk/0.1 (personal Commander deck tool)"
+
+@derive(std.Json)
+pub struct SfImages {
+    pub normal: Option<str>
+}
+
+@derive(std.Json)
+pub struct SfFace {
+    pub image_uris: Option<SfImages>
+    pub name: str
+    pub mana_cost: Option<str>
+    pub type_line: Option<str>
+    pub oracle_text: Option<str>
+}
+
+@derive(std.Json)
+pub struct SfLegalities {
+    pub commander: Option<str>
+}
+
+@derive(std.Json)
+pub struct SfCard {
+    pub image_uris: Option<SfImages>
+    pub rarity: Option<str>
+    pub set: Option<str>
+    pub name: str
+    pub layout: str
+    pub cmc: Option<f64>
+    pub mana_cost: Option<str>
+    pub type_line: Option<str>
+    pub oracle_text: Option<str>
+    pub color_identity: Vec<str>
+    pub legalities: SfLegalities
+    pub card_faces: Option<Vec<SfFace>>
+}
+
+@derive(std.Json)
+pub struct SfMissing {
+    pub name: Option<str>
+}
+
+@derive(std.Json)
+pub struct SfList {
+    pub data: Vec<SfCard>
+    pub not_found: Vec<SfMissing>
+}
+
+@derive(std.Json)
+pub struct SfIdentifier {
+    pub name: str
+}
+
+@derive(std.Json)
+pub struct SfRequest {
+    pub identifiers: Vec<SfIdentifier>
+}
+
+/// How one `fetch_missing` call went. Cards in `not_found` are unknown names; cards in `failed` could
+/// not be asked about (Scryfall unreachable, rate limited or otherwise refusing), so the next request tries them again.
+pub struct FetchReport {
+    pub requested: u64
+    pub fetched: u64
+    pub not_found: Vec<str>
+    pub failed: Vec<str>
+    pub error: Option<str>
+}
+
+priv fn face_type(c: SfCard) -> str {
+    if c.card_faces is .Some(faces) {
+        if faces.len() > 0 && faces[0].type_line is .Some(t) { return t.clone() }
+    }
+    c.type_line.clone() ?? ""
+}
+
+/// Turns a Scryfall card into the compact record the cache keeps, or `None` when a number we need is missing.
+pub fn to_card(key: str, c: SfCard, now: i64) -> Option<Card> {
+    let mv = c.cmc ?? return .None
+    let front = face_type(c)
+    let cost: str = if c.card_faces is .Some(faces) {
+        if faces.len() == 0 {
+            c.mana_cost.clone() ?? ""
+        } else if c.layout == "split" {
+            let parts: Vec<str> = faces.map { f => f.mana_cost.clone() ?? "" }
+            std.text.join(parts, "")
+        } else {
+            faces[0].mana_cost.clone() ?? ""
+        }
+    } else {
+        c.mana_cost.clone() ?? ""
+    }
+    let land = ""
+    if front.contains("Land") {
+        land = "land"
+    } else if c.layout == "modal_dfc" {
+        if c.card_faces is .Some(faces) {
+            for i in 1..faces.len() {
+                if (faces[i].type_line.clone() ?? "").contains("Land") { land = "mdfc_land" }
+            }
+        }
+    }
+    let any_number = (c.oracle_text.clone() ?? "").contains("A deck can have")
+    if c.card_faces is .Some(faces) {
+        for f in faces {
+            if (f.oracle_text.clone() ?? "").contains("A deck can have") { any_number = true }
+        }
+    }
+    let ident = ""
+    for col in c.color_identity { ident = identity_union(ident, col) }
+    let image = ""
+    let back = ""
+    if c.image_uris is .Some(im) {
+        image = im.normal.clone() ?? ""
+    } else if c.card_faces is .Some(faces) {
+        if faces.len() > 0 && faces[0].image_uris is .Some(im) { image = im.normal.clone() ?? "" }
+        if faces.len() > 1 && faces[1].image_uris is .Some(im) { back = im.normal.clone() ?? "" }
+    }
+    let text: str = c.oracle_text.clone() ?? ""
+    if text.is_empty() {
+        if c.card_faces is .Some(faces) {
+            let parts: Vec<str> = faces.map { f => f.oracle_text.clone() ?? "" }
+            text = std.text.join(parts, "\n//\n")
+        }
+    }
+    .Some(Card {
+        key: key.clone(), name: c.name.clone(), mana_value: mv, pip_cost: cost, type_line: front,
+        layout: c.layout.clone(), color_identity: ident, commander_legality: c.legalities.commander.clone() ?? "unknown",
+        land: land, any_number: any_number, fetched_at: now,
+        image_uri: image, back_image_uri: back, oracle_text: text, rarity: c.rarity.clone() ?? "", set_code: c.set.clone() ?? "",
+    })
+}
+
+/// The keys under which a returned card can be matched to what was asked for: its full name and each face name.
+priv fn names_of(c: SfCard) -> Vec<str> {
+    let out: Vec<str> = [name_key(c.name)]
+    if c.card_faces is .Some(faces) {
+        for f in faces { out.push(name_key(f.name)) }
+    }
+    out
+}
+
+/// Scryfall's collection lookup knows a double-faced or split card by its front-face name (`Fire`), not by the full
+/// `Fire // Ice` that exports use: the full name comes back `not_found`.
+pub fn lookup_name(name: str) -> str {
+    let parts = name.split(" // ")
+    if parts.len() > 1 { parts[0].trim() } else { name.clone() }
+}
+
+/// Requests must answer within about 12 s even when Scryfall accepts the connection and stalls, so the caller (a 30 s
+/// tool call) still gets the cached answer or snapshot rather than a timeout.
+priv const REQUEST_TIMEOUT: http.ClientTimeout = http.ClientTimeout { connect_ms: 3_000, headers_ms: 8_000, total_ms: 12_000, idle_ms: 8_000 }
+
+priv fn fetch_batch(batch: Vec<(str, str)>) -> SfList needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let ids: Vec<SfIdentifier> = batch.map { p => SfIdentifier { name: lookup_name(p.0) } }
+    let req = http.ClientRequest.post(COLLECTION_URL)
+        .with_header("User-Agent", USER_AGENT)?
+        .with_header("Accept", "application/json")?
+        .with_json(SfRequest { identifiers: ids })
+        .with_timeout(REQUEST_TIMEOUT)
+    http.Client.execute(req)?.filter_status_ok()?.json<SfList>()?
+}
+
+/// Asks Scryfall about `wanted` (name, key pairs) in batches of up to 75 and caches every card it returns.
+/// Never fails: whatever could not be fetched is reported in the result and simply tried again on the next call.
+pub fn fetch_missing(wanted: Vec<(str, str)>) -> FetchReport needs { http.Client, sql.Db, std.sys.Clock } {
+    let report = FetchReport { requested: wanted.len(), fetched: 0, not_found: [], failed: [], error: .None }
+    let start: u64 = 0
+    while start < wanted.len() {
+        let end = std.num.min(start + BATCH_SIZE, wanted.len())
+        let batch = wanted.slice(start, end)
+        if start > 0 { std.time.sleep(std.time.millis(SPACING_MS)) }
+        let why: str = ""
+        let got: Option<SfList> = try { .Some(fetch_batch(batch.clone())?) } catch {
+            http.ClientError.Request { kind, .. } => { why = "scryfall request failed: $kind"; .None },
+            http.ClientError.Response { status, .. } => { why = "scryfall answered status $status"; .None },
+            http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => { why = "bad request header"; .None },
+        }
+        let .Some(list) = got else {
+            // Scryfall is unreachable or refused: this batch and every later one stay unfetched.
+            report.error = .Some(why)
+            for i in start..wanted.len() { report.failed.push(wanted[i].1.clone()) }
+            return report
+        }
+        start = end
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        for pair in batch {
+            let stored = false
+            for c in list.data {
+                if names_of(c).contains(pair.1) {
+                    if to_card(pair.1, c, now) is .Some(card) {
+                        if (try card_put(card)).is_ok() { stored = true }
+                    }
+                    break
+                }
+            }
+            if stored { report.fetched += 1 } else { report.not_found.push(pair.1.clone()) }
+        }
+    }
+    report
+}

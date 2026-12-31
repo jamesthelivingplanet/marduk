@@ -1,0 +1,104 @@
+namespace marduk
+
+priv const FIXTURE: str = r#"{"object":"list","not_found":[{"name":"Nonexistent Cardzzz"}],"data":[
+{"object":"card","name":"Sol Ring","layout":"normal","image_uris":{"normal":"https://img/sol.jpg"},"rarity":"uncommon","set":"c21","cmc":1.0,"mana_cost":"{1}","type_line":"Artifact","oracle_text":"{T}: Add {C}{C}.","color_identity":[],"legalities":{"commander":"legal","modern":"banned"},"keywords":[],"prices":{"usd":"1"}},
+{"object":"card","name":"Delver of Secrets // Insectile Aberration","layout":"transform","cmc":1.0,"type_line":"Creature — Human Wizard // Creature — Human Insect","color_identity":["U"],"legalities":{"commander":"legal"},"card_faces":[{"object":"card_face","name":"Delver of Secrets","mana_cost":"{U}","type_line":"Creature — Human Wizard","oracle_text":"Front text.","image_uris":{"normal":"https://img/delver-front.jpg"}},{"object":"card_face","name":"Insectile Aberration","mana_cost":"","type_line":"Creature — Human Insect","oracle_text":"Flying","image_uris":{"normal":"https://img/delver-back.jpg"}}]},
+{"object":"card","name":"Agadeem's Awakening // Agadeem, the Undercrypt","layout":"modal_dfc","cmc":3.0,"type_line":"Sorcery // Land","color_identity":["B"],"legalities":{"commander":"legal"},"card_faces":[{"name":"Agadeem's Awakening","mana_cost":"{X}{B}{B}{B}","type_line":"Sorcery"},{"name":"Agadeem, the Undercrypt","mana_cost":"","type_line":"Land"}]},
+{"object":"card","name":"Fire // Ice","layout":"split","cmc":4.0,"type_line":"Instant // Instant","color_identity":["R","U"],"legalities":{"commander":"legal"},"card_faces":[{"name":"Fire","mana_cost":"{1}{R}","type_line":"Instant"},{"name":"Ice","mana_cost":"{1}{U}","type_line":"Instant"}]},
+{"object":"card","name":"Relentless Rats","layout":"normal","cmc":2.0,"mana_cost":"{1}{B}","type_line":"Creature — Rat","oracle_text":"A deck can have any number of cards named Relentless Rats.","color_identity":["B"],"legalities":{"commander":"legal"}}
+]}"#
+
+priv fn wanted(names: Vec<str>) -> Vec<(str, str)> {
+    names.map { n => (n.clone(), name_key(n)) }
+}
+
+test "cards are fetched in one batch, cached, and unknown names are reported" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let r = fetch_missing(wanted(["Sol Ring", "Delver of Secrets", "Agadeem's Awakening // Agadeem, the Undercrypt", "Fire // Ice", "Relentless Rats", "Nonexistent Cardzzz"]))
+        assert r.error.is_none()
+        assert r.fetched == 5
+        assert r.not_found == ["nonexistent cardzzz"]
+        assert http.ClientStubCtrl.request_count() == 1
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs[0].headers.get("User-Agent").is_some()
+        assert reqs[0].headers.get("Accept") == .Some("application/json")
+        let got = cards_get(["sol ring", "delver of secrets", "agadeem's awakening // agadeem, the undercrypt", "fire // ice", "relentless rats"])?
+        assert got.len() == 5
+        assert got.get("sol ring")?.pip_cost == "{1}"
+        assert got.get("delver of secrets")?.pip_cost == "{U}"
+        assert got.get("delver of secrets")?.type_line == "Creature — Human Wizard"
+        assert got.get("agadeem's awakening // agadeem, the undercrypt")?.land == "mdfc_land"
+        assert got.get("fire // ice")?.pip_cost == "{1}{R}{1}{U}"
+        assert got.get("fire // ice")?.color_identity == "UR"
+        assert got.get("relentless rats")?.any_number
+        assert got.get("sol ring")?.commander_legality == "legal"
+        assert got.get("sol ring")?.image_uri == "https://img/sol.jpg"
+        assert got.get("sol ring")?.rarity == "uncommon"
+        assert got.get("sol ring")?.set_code == "c21"
+        assert got.get("delver of secrets")?.image_uri == "https://img/delver-front.jpg"
+        assert got.get("delver of secrets")?.back_image_uri == "https://img/delver-back.jpg"
+        assert got.get("delver of secrets")?.oracle_text == "Front text.\n//\nFlying"
+    }
+}
+
+test "a 503 leaves cards unfetched and reports why; nothing is cached" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 503, "down")
+        let r = fetch_missing(wanted(["Sol Ring", "Opt"]))
+        assert r.error.is_some()
+        assert r.fetched == 0
+        assert r.failed.len() == 2
+        assert cards_get(["sol ring", "opt"])?.len() == 0
+    }
+}
+
+test "more than 75 names go out in batches of 75" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let names: Vec<str> = []
+        for i in 0..160 { names.push("Card $i") }
+        let r = fetch_missing(wanted(names))
+        assert http.ClientStubCtrl.request_count() == 3
+        assert r.not_found.len() == 160
+        assert r.error.is_none()
+    }
+}
+
+test "double-faced and split cards are asked for by their front-face name" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let r = fetch_missing(wanted(["Fire // Ice", "Delver of Secrets // Insectile Aberration", "Sol Ring"]))
+        assert r.fetched == 3
+        let reqs = http.ClientStubCtrl.requests()
+        let sent: str = match reqs[0].body {
+            .Json { data } => data.clone(),
+            _ => "",
+        }
+        assert sent.contains("\"Fire\"")
+        assert sent.contains("\"Delver of Secrets\"")
+        assert !sent.contains("//")
+        assert lookup_name("Bonecrusher Giant // Stomp") == "Bonecrusher Giant"
+        assert lookup_name("Sol Ring") == "Sol Ring"
+    }
+}
+
+test "a stalled Scryfall times out into not_fetched and the cached snapshot is still returned" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let first = save_deck(LIST, .None, .None)?
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_error(.Post, http.StubMatch.Exact { path: "/cards/collection" }, http.RequestError.Timeout { phase: http.TimeoutPhase.Header })
+        let r = save_deck("${LIST}1 Brainstorm\n", .None, .Some(first.deck_id.clone()))?
+        assert r.status == "incomplete"
+        assert r.unknown_cards[0].reason == "not_fetched"
+        assert r.data_from == "snapshot"
+        assert r.snapshot is .Some(p) && p.list_version == 1
+        assert REQUEST_TIMEOUT.total_ms <= 12_000
+    }
+}

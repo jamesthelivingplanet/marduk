@@ -1,0 +1,10 @@
+# Copy to ~/.config/systemd/user/ and adjust ExecStart, then: systemctl --user enable --now marduk
+[Unit]
+Description=Marduk, Commander deck tool (UTCP tools on 127.0.0.1:8491)
+
+[Service]
+ExecStart=%h/marduk/marduk
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,83 @@
+namespace marduk
+
+/// The port on 127.0.0.1 the service listens on. The UTCP manual names tool URLs with it, so it is fixed.
+pub const PORT: u16 = 8491
+
+priv const COMMON: str = "Every number comes from code, computed from Scryfall card data cached on this machine; explain the numbers, never recompute or estimate them. A reply has status `complete` (computed just now from the current list) or `incomplete` (some cards are unknown: `unknown_cards` lists them with a reason, and any numbers shown are the last saved snapshot, whose `snapshot` field gives its date and list version and says whether it still matches the current list). When Scryfall cannot be reached, cards already cached are still used; legality is only as current as `cards_as_of`, so say as of <date>, not is legal. Every reply has `view_url`, a page for studying the deck (all its cards as images, with filters). Give that link to the user: when it starts with https:// it opens on any device in their tailnet and can be shared with anyone on it; an http://127.0.0.1 link only opens on this machine. Call this tool with arguments of the form {body: {...fields below...}}."
+
+priv fn tool(base: str, name: str, description: str, props: str, required: str) -> str {
+    "{\"name\":\"$name\",\"description\":\"$description $COMMON\",\"inputs\":{\"type\":\"object\",\"properties\":{\"body\":{\"type\":\"object\",\"properties\":$props,\"required\":$required}},\"required\":[\"body\"]},\"outputs\":{\"type\":\"object\"},\"tags\":[\"mtg\",\"commander\"],\"tool_call_template\":{\"call_template_type\":\"http\",\"url\":\"$base/tools/$name\",\"http_method\":\"POST\",\"content_type\":\"application/json\",\"body_field\":\"body\"}}"
+}
+
+/// The UTCP manual served at `GET /utcp`. `base` is the address clients should call the tools at: loopback by default, the tailnet one when shared.
+/// A tool whose arguments are flat (`deck_id`), sent as query parameters: small models get these right more often than a nested body.
+priv fn flat_tool(base: str, name: str, description: str, props: str, required: str) -> str {
+    "{\"name\":\"$name\",\"description\":\"$description $COMMON\",\"inputs\":{\"type\":\"object\",\"properties\":$props,\"required\":$required},\"outputs\":{\"type\":\"object\"},\"tags\":[\"mtg\",\"commander\"],\"tool_call_template\":{\"call_template_type\":\"http\",\"url\":\"$base/tools/$name\",\"http_method\":\"POST\"}}"
+}
+
+/// One tool as data: the manual and the MCP catalog are both built from it.
+pub struct Spec {
+    pub name: str
+    pub description: str
+    pub props: str
+    pub required: str
+    /// `true`: the arguments sit under `body` (save_deck); `false`: flat (`deck_id`).
+    pub nested: bool
+}
+
+priv fn nested(name: str, description: str, props: str, required: str) -> Spec {
+    Spec { name: name.clone(), description: description.clone(), props: props.clone(), required: required.clone(), nested: true }
+}
+
+priv fn flat(name: str, description: str, props: str, required: str) -> Spec {
+    Spec { name: name.clone(), description: description.clone(), props: props.clone(), required: required.clone(), nested: false }
+}
+
+priv fn spec_json(base: str, s: Spec) -> str {
+    if s.nested { tool(base, s.name.clone(), s.description.clone(), s.props.clone(), s.required.clone()) }
+    else { flat_tool(base, s.name.clone(), s.description.clone(), s.props.clone(), s.required.clone()) }
+}
+
+/// The description a client sees, the same text `/utcp` shows.
+pub fn spec_description(s: Spec) -> str { "${s.description} $COMMON" }
+
+/// The JSON Schema of the tool's input, the same one `/utcp` shows under `inputs`.
+pub fn spec_inputs(s: Spec) -> str {
+    if s.nested {
+        "{\"type\":\"object\",\"properties\":{\"body\":{\"type\":\"object\",\"properties\":${s.props},\"required\":${s.required}}},\"required\":[\"body\"]}"
+    } else {
+        "{\"type\":\"object\",\"properties\":${s.props},\"required\":${s.required}}"
+    }
+}
+
+/// The six tools once: both `/utcp` (manual_json) and `/mcp` (the catalog in mcp.blood) are built from this list, so names, descriptions and input schemas cannot drift apart.
+pub fn specs() -> Vec<Spec> {
+    let deck_id = r#"{"deck_id":{"type":"string","description":"The deck_id returned by save_deck or list_decks."}}"#
+    [
+        nested("save_deck",
+            "Save a Commander decklist and get its deck_id, its curve, color, land and legality numbers. Send the list once as `decklist`: one `1 Card Name` per line (`1x` and a trailing `(SET) 123` are fine). Mark the commander (two for partners) by putting it under a `Commander` header line, or by adding `*CMDR*` or `[Commander]` at the end of its line. Sideboard, maybeboard and companion sections are ignored. To change a saved deck, call save_deck again with its `deck_id` and the new list; the snapshot is updated. Without a deck_id a new deck is created.",
+            r#"{"decklist":{"type":"string","description":"The whole decklist, lines separated by newlines."},"name":{"type":"string","description":"Optional deck name; defaults to the commander names."},"deck_id":{"type":"string","description":"Only to replace the list of an already saved deck."}}"#,
+            r#"["decklist"]"#),
+        flat("get_curve", "Mana value counts of a saved deck's nonland cards (copies counted, commanders listed separately), with the average mana value.", deck_id.clone(), r#"["deck_id"]"#),
+        flat("get_colors", "Color pips per color (hybrid and Phyrexian symbols are kept in their own buckets), how many cards include each color in their color identity, the commander's identity, and any cards outside it.", deck_id.clone(), r#"["deck_id"]"#),
+        flat("get_lands", "Land count (modal double-faced spell-lands are counted apart from true lands), basic lands by name, nonbasic lands, and lands by type line.", deck_id.clone(), r#"["deck_id"]"#),
+        flat("delete_deck", "Does NOT delete anything: a deck can only be deleted by the user, on its page. Call it when the user wants a deck removed: it returns the deck's name, commanders, card count and view_url. Tell the user those details and give them view_url; the page has a Delete deck button that asks them to confirm. Never say a deck was deleted unless the user tells you they deleted it.", deck_id.clone(), r#"["deck_id"]"#),
+        flat("list_decks", "List the saved decks with their deck_id, name, commanders, list version and the date of their last complete snapshot. Needs no Scryfall access.", "{}", "[]"),
+    ]
+}
+
+pub fn manual_json(base: str) -> str {
+    let tools: Vec<str> = []
+    for s in specs() { tools.push(spec_json(base, s)) }
+    "{\"manual_version\":\"1.0.0\",\"utcp_version\":\"1.0.0\",\"tools\":[${std.text.join(tools, ",")}]}"
+}
+
+test "the manual is valid JSON naming six tools with absolute loopback URLs" {
+    let v = std.json.decode<std.json.Value>(manual_json("http://127.0.0.1:8491"))?
+    let text = std.json.encode(v)
+    assert text.contains("\"name\":\"save_deck\"")
+    assert text.contains("\"url\":\"http://127.0.0.1:8491/tools/get_lands\"")
+    assert text.contains("\"body_field\":\"body\"")
+    assert manual_json("https://box.ts.net:8492").contains("\"url\":\"https://box.ts.net:8492/tools/get_curve\"")
+    assert manual_json("http://127.0.0.1:8491").split("\"call_template_type\"").len() == 7
+}

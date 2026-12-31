@@ -1,0 +1,62 @@
+namespace marduk
+
+/// One card as the page needs it (short names keep the embedded JSON small).
+@derive(std.Json)
+pub struct ViewCard {
+    pub n: str
+    pub q: u64
+    pub cmd: bool
+    pub mv: f64
+    pub cost: str
+    pub t: str
+    pub id: str
+    pub tx: str
+    pub img: str
+    pub back: str
+    pub r: str
+    pub s: str
+    pub land: str
+}
+
+@derive(std.Json)
+pub struct ViewData {
+    pub reply: Reply
+    pub cards: Vec<ViewCard>
+}
+
+priv fn html_escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+/// Puts the data and title into the page. JSON goes inside a script tag, so `</` and `<!--` are broken up.
+pub fn render_page(data: ViewData) -> str {
+    let json = std.json.encode(data).replace("</", "<\\/").replace("<!--", "<\\!--")
+    let parts = PAGE.split("/*DATA*/null")
+    let head = parts[0].replace("__TITLE__", html_escape(data.reply.deck_name))
+    let out = head.clone()
+    out.push(json)
+    out.push(parts[1])
+    out
+}
+
+/// The study page for a saved deck: every card as its Scryfall image, with filters and the code-computed numbers beside it.
+pub fn deck_view(deck_id: str) -> str needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
+    let .Some(row) = deck_get(deck_id)? else {
+        fail Rejected { status: 404, error: "deck_not_found", message: "No saved deck has the deck_id `$deck_id`." }
+    }
+    let r = analyze(row.clone(), Want.All, true)?
+    let parsed = parse_decklist(row.list_text)
+    let keys: Vec<str> = parsed.entries.map { e => e.key.clone() }
+    let cards = cards_get(keys)?
+    let out: Vec<ViewCard> = []
+    for e in parsed.entries {
+        if cards.get_view(e.key) is .Some(c) {
+            out.push(ViewCard {
+                n: c.name.clone(), q: e.qty, cmd: e.commander, mv: c.mana_value, cost: c.pip_cost.clone(), t: c.type_line.clone(),
+                id: c.color_identity.clone(), tx: c.oracle_text.clone(), img: c.image_uri.clone(), back: c.back_image_uri.clone(),
+                r: c.rarity.clone(), s: c.set_code.clone(), land: c.land.clone(),
+            })
+        }
+    }
+    render_page(ViewData { reply: r, cards: out })
+}

@@ -1,0 +1,84 @@
+namespace marduk
+
+priv fn mbody(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone(),
+        _ => "",
+    }
+}
+
+priv const JSON_H: str = "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"
+
+priv fn rpc(id: i64, method: str, params: str) -> http.Response needs { http.App } {
+    http.call(.Post, "/mcp", JSON_H, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}")
+}
+
+test "MCP initialize names the server marduk and tools/list shows the six tools of /utcp" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+        init_store()?
+        let init = rpc(1, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}")
+        assert init.status == 200
+        assert mbody(init).contains("\"name\":\"marduk\"")
+        assert mbody(init).contains("\"tools\"")
+
+        let list = rpc(2, "tools/list", "{}")
+        assert list.status == 200
+        let text = mbody(list)
+        let manual = mbody(http.call(.Get, "/utcp"))
+        // every tool of the manual is in the MCP list with the manual's own description
+        for s in specs() {
+            assert text.contains("\"name\":\"${s.name}\"")
+            assert manual.contains("\"name\":\"${s.name}\"")
+            assert manual.contains(s.description)
+            assert text.contains(s.description)
+        }
+        assert specs().len() == 6
+        assert text.contains("\"inputSchema\"")
+        assert text.contains("\"decklist\"") && text.contains("\"deck_id\"")
+        // there is no other tool
+        assert text.split("\"inputSchema\"").len() == 7
+    }
+}
+
+test "MCP tools/call runs list_decks and the read tools over the same store, and reports errors as tool errors" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let empty = rpc(3, "tools/call", "{\"name\":\"list_decks\",\"arguments\":{}}")
+        assert empty.status == 200 && mbody(empty).contains("decks")
+        let saved = rpc(4, "tools/call", "{\"name\":\"save_deck\",\"arguments\":{\"body\":{\"decklist\":\"Commander\\n1 Fire // Ice\\n\\n1 Sol Ring\\n1 Delver of Secrets\\n\",\"name\":\"Izzet\"}}}")
+        assert saved.status == 200 && mbody(saved).contains("izzet") && !mbody(saved).contains("\"isError\":true")
+        let l = rpc(5, "tools/call", "{\"name\":\"list_decks\",\"arguments\":{}}")
+        assert mbody(l).contains("izzet")
+        let c = rpc(6, "tools/call", "{\"name\":\"get_curve\",\"arguments\":{\"deck_id\":\"izzet\"}}")
+        assert c.status == 200 && mbody(c).contains("nonland_cards") && !mbody(c).contains("\"isError\":true")
+        // the same numbers as the HTTP tool
+        let http_curve = mbody(http.call(.Post, "/tools/get_curve", JSON_H, "{\"deck_id\":\"izzet\"}"))
+        assert http_curve.contains("\"nonland_cards\":2") && mbody(c).contains("nonland_cards")
+        // errors come back as tool errors, not HTTP errors
+        let missing = rpc(7, "tools/call", "{\"name\":\"get_curve\",\"arguments\":{}}")
+        assert missing.status == 200 && mbody(missing).contains("\"isError\":true") && mbody(missing).contains("missing_deck_id")
+        let nope = rpc(8, "tools/call", "{\"name\":\"get_curve\",\"arguments\":{\"deck_id\":\"zzz\"}}")
+        assert mbody(nope).contains("\"isError\":true")
+        let unknown = rpc(9, "tools/call", "{\"name\":\"no_such_tool\",\"arguments\":{}}")
+        assert mbody(unknown).contains("isError") || mbody(unknown).contains("error")
+        // delete_deck only describes: the deck is still there
+        let del = rpc(10, "tools/call", "{\"name\":\"delete_deck\",\"arguments\":{\"deck_id\":\"izzet\"}}")
+        assert mbody(del).contains("deleted") && mbody(del).contains("false") && !mbody(del).contains("\"isError\":true")
+        assert http.call(.Get, "/decks/izzet").status == 200
+    }
+}
+
+test "MCP endpoint: notifications get 202, GET and DELETE get 405, and /utcp and the routes are unchanged" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+        init_store()?
+        let n = http.call(.Post, "/mcp", JSON_H, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+        assert n.status == 202
+        assert http.call(.Get, "/mcp").status == 405
+        assert http.call(.Delete, "/mcp").status == 405
+        assert http.call(.Get, "/utcp").status == 200
+        assert http.call(.Get, "/healthz").status == 200
+        assert http.call(.Post, "/tools/list_decks").status == 200
+        assert http.call(.Get, "/nope").status == 404
+    }
+}
