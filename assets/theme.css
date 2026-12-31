@@ -1,0 +1,9 @@
+/* Marduk theme: the only place with hex colours and font names besides tokens.css. Components use the role variables. */
+@font-face{font-family:"Playfair Display";font-weight:900;font-style:normal;font-display:swap;src:url(/assets/fonts/playfair-display-900.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:400;font-style:normal;font-display:swap;src:url(/assets/fonts/inter-400.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:600;font-style:normal;font-display:swap;src:url(/assets/fonts/inter-600.woff2) format("woff2")}
+:root{
+--mana-white:#f3ecd2;--mana-blue:#2f7fd1;--mana-black:#2b2530;--mana-black-edge:#a99fb3;--mana-red:#d8452e;--mana-green:#3a9a5a;
+--pip-w:var(--mana-white);--pip-u:var(--mana-blue);--pip-b:var(--mana-black);--pip-b-edge:var(--mana-black-edge);--pip-r:var(--mana-red);--pip-g:var(--mana-green);--pip-c:var(--lilac-grey);
+--pip-ink:var(--abyss);--pip-ink-b:var(--bone);
+--status-owned:var(--ok);--status-proxy:var(--info);--status-missing:var(--seal)}

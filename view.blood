@@ -42,10 +42,10 @@ priv fn html_escape(s: str) -> str {
 pub fn render_page(data: ViewData) -> str {
     let json = std.json.encode(data).replace("</", "<\\/").replace("<!--", "<\\!--")
     let parts = PAGE.split("/*DATA*/null")
-    let head = parts[0].replace("__TITLE__", html_escape(data.reply.deck_name))
+    let head = parts[0].replace("__HEAD__", HEAD_LINKS).replace("/*SHARED*/", SHARED_CSS).replace("__TITLE__", html_escape(data.reply.deck_name))
     let out = head.clone()
     out.push(json)
-    out.push(parts[1])
+    out.push(parts[1].replace("__MARK__", MARK))
     out
 }
 

@@ -96,7 +96,7 @@ test "list_decks and get_deck return the owner" {
 }
 
 test "the owner route needs the x-marduk: status header and returns get_deck-shaped JSON; save_deck over HTTP takes owner" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
         let json = "Content-Type: application/json\r\n"
@@ -120,7 +120,7 @@ test "the owner route needs the x-marduk: status header and returns get_deck-sha
 }
 
 test "the decks grid shows one tile per deck with art, pips, counts, missing cost, owner and a filter bar" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
         let _ = save_deck(CMD_LIST, .Some("Rings"), .None, .Some([st_card("Relentless Rats", 0, 0, 1), st_card("Delver of Secrets", 0, 0, 1)]), .None, .None)?
@@ -139,7 +139,7 @@ test "the decks grid shows one tile per deck with art, pips, counts, missing cos
         assert h.contains("data-owner=\"James\"") && h.contains("data-owner=\"Sage\"")
         assert h.contains("<button class=\"on\" data-o=\"\">All</button>")
         assert h.contains("<button data-o=\"James\">James</button>") && h.contains("<button data-o=\"Sage\">Sage</button>")
-        assert h.contains("background:#8cc4f4\">U</i>") && h.contains("background:#f1957a\">R</i>")
+        assert h.contains("<i class=\"m k-U\">U</i>") && h.contains("<i class=\"m k-R\">R</i>") && !h.contains("<i class=\"m k-W\">")
         // a fully owned deck shows no cost line
         let fire = h.split("href=\"/decks/fire\"")[1].split("</a>")[0]
         assert fire.contains("6 / 0 / 0") && !fire.contains("to buy") && !fire.contains("unpriced")
@@ -160,7 +160,7 @@ test "the decks grid escapes every dynamic text, and an empty store has a friend
 }
 
 test "the deck page links back to the grid, has the owner field, and existing deck URLs still answer" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
         let r = ow_save(LIST, .None, .None, .Some("Sage"))?

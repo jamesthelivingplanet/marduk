@@ -59,6 +59,7 @@ Settings are environment variables:
 | Variable | Default | |
 |---|---|---|
 | `MARDUK_DB` | `~/.local/share/marduk/marduk.db` | SQLite file: one row per card, shared by all decks |
+| `MARDUK_ASSETS` | `assets/` beside the binary | directory with `tokens.css`, `theme.css` and `fonts/` (see [DESIGN.md](DESIGN.md)) |
 | `MARDUK_TAILSCALE` | on | `off` skips all Tailscale sharing (see below) |
 | `MARDUK_TAILNET_PORT` | unset | share the whole service on this one tailnet port (see below) |
 
@@ -80,7 +81,9 @@ Sideboard, maybeboard and companion sections are counted and ignored. Lines that
 
 ## Deck page
 
-Every reply's `view_url` (`http://127.0.0.1:8491/decks/<deck_id>`) is one self-contained HTML page (about 60 KB for 100 cards, no libraries).
+The look follows a small design system ([DESIGN.md](DESIGN.md)): `tokens.css`, `theme.css` and the self-hosted fonts are plain files in `assets/`, served at `/assets/...` (keep the directory beside the binary, or set `MARDUK_ASSETS`); the pages make no request to anything but those and Scryfall card images.
+
+Every reply's `view_url` (`http://127.0.0.1:8491/decks/<deck_id>`) is one self-contained HTML page (about 60 KB for 100 cards, no libraries; styles and fonts come from `/assets`).
 Cards show as Scryfall images (lazy-loaded; offline they fall back to a text face). Hover tilts a card with a holographic shine; press and hold a card
 for about 300 ms to lift it and move it around, and it snaps back to its place on release (a plain click opens the large view with flip for double-faced cards and prev/next). Card names there and in the list link to Scryfall. A Categories / Whole deck / List switch
 groups the cards (creatures, instants, sorceries, artifacts, enchantments, planeswalkers, lands) or shows one grid with the commander first. A panel
@@ -143,7 +146,7 @@ The tools write (`save_deck` replaces decks), so who may reach that port is the 
 
 ## Tests
 
-`blood test`: 49 unit tests, all in memory (a stubbed HTTP client stands in for Scryfall, SQLite runs in memory). `NOTES.md` is a friction log of
+`blood test`: 65 unit tests, all in memory (a stubbed HTTP client stands in for Scryfall, SQLite runs in memory). `NOTES.md` is a friction log of
 Blood 0.0.23 surprises met while building this.
 
 ## License

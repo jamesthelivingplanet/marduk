@@ -14,7 +14,7 @@ priv fn rpc(id: i64, method: str, params: str) -> http.Response needs { http.App
 }
 
 test "MCP initialize names the server marduk and tools/list shows the eight tools of /utcp" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
         init_store()?
         let init = rpc(1, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}")
         assert init.status == 200
@@ -41,7 +41,7 @@ test "MCP initialize names the server marduk and tools/list shows the eight tool
 }
 
 test "MCP tools/call runs list_decks and the read tools over the same store, and reports errors as tool errors" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
         let empty = rpc(3, "tools/call", "{\"name\":\"list_decks\",\"arguments\":{}}")
@@ -70,7 +70,7 @@ test "MCP tools/call runs list_decks and the read tools over the same store, and
 }
 
 test "MCP endpoint: notifications get 202, GET and DELETE get 405, and /utcp and the routes are unchanged" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
         init_store()?
         let n = http.call(.Post, "/mcp", JSON_H, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
         assert n.status == 202

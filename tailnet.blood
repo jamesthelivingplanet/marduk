@@ -25,7 +25,7 @@ priv fn dns_name(json: str) -> Option<str> {
 }
 
 /// Makes the service reachable on the tailnet with `tailscale serve`; the service itself stays on 127.0.0.1.
-/// Default: only the deck pages (`/decks/...`) on `https://<machine>.<tailnet>.ts.net:8491`; the tool endpoints (`/tools/*`, which write)
+/// Default: only the deck pages (`/decks/...`) and their static `/assets/...` files on `https://<machine>.<tailnet>.ts.net:8491`; the tool endpoints (`/tools/*`, which write)
 /// and the manual are not proxied. With `MARDUK_TAILNET_PORT=<port>` the whole service (pages, `/utcp`, `/tools/*`) is served on that one
 /// port instead, so a remote agent can use the UTCP tools; who may reach the port is then up to the Tailscale ACL.
 /// Set `MARDUK_TAILSCALE=off` to skip. When Tailscale is missing, logged out or refuses, nothing is shared and `url` is `None`.
@@ -52,6 +52,10 @@ pub fn share_on_tailnet() -> Shared needs { std.sys.Process, std.sys.Env } {
     let served: Option<std.sys.Output> = try std.sys.Process.run(ts(args))
     if served.is_none() {
         return Shared { url: .None, tools_url: .None, note: "tailnet sharing unavailable: `tailscale serve` failed (is Tailscale installed, running and logged in?)" }
+    }
+    if one_port.is_none() {
+        // The pages link their stylesheets and fonts at /assets/..., so that path is shared too (still only static files).
+        let _assets: Option<std.sys.Output> = try std.sys.Process.run(ts(["serve", "--bg", "--yes", "--https=$shared_port", "--set-path=/assets", "http://127.0.0.1:${PORT}/assets"]))
     }
     let status: Option<std.sys.Output> = try std.sys.Process.run(ts(["status", "--json"]))
     let .Some(out) = status else {

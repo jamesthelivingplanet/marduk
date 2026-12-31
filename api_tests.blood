@@ -8,7 +8,7 @@ priv fn body_of(r: http.Response) -> str {
 }
 
 test "GET /utcp serves the manual and tools answer over the router" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
         let m = http.call(.Get, "/utcp")

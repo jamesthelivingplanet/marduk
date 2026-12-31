@@ -2,30 +2,23 @@ namespace marduk
 
 // The decks grid: every saved deck as one tile, server-rendered from what is already stored (no Scryfall request, no price refresh).
 
-priv const GRID_CSS: str = r#":root{--bg:#0a0c16;--ink:#e9ecf5;--mut:#9aa3bd;--line:rgba(255,255,255,.09);--glass:rgba(22,26,44,.62);--gold:#e8c46a}
-*{box-sizing:border-box}html{color-scheme:dark}
-body{margin:0;font:14px/1.45 ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--ink);min-height:100vh;background:radial-gradient(1100px 650px at 8% -12%,rgba(139,123,255,.24),transparent 60%),radial-gradient(900px 600px at 100% 0,rgba(232,196,106,.10),transparent 55%),var(--bg);background-attachment:fixed}
-.wrap{max-width:1500px;margin:0 auto;padding:26px}
-h1{margin:0 0 14px;font:600 34px/1.1 ui-serif,Georgia,'Times New Roman',serif}
-.bar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 20px}
-.bar button{padding:6px 14px;border-radius:99px;background:rgba(255,255,255,.07);border:1px solid var(--line);color:var(--ink);font:inherit;cursor:pointer}
-.bar button:hover{background:rgba(255,255,255,.13)}.bar button.on{background:rgba(139,123,255,.28);border-color:rgba(139,123,255,.6)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px}
-a.tile{display:flex;flex-direction:column;border-radius:14px;overflow:hidden;background:var(--glass);border:1px solid var(--line);color:inherit;text-decoration:none;transition:transform .15s,border-color .15s}
-a.tile:hover{transform:translateY(-3px);border-color:rgba(232,196,106,.55)}
-.art{aspect-ratio:488/680;max-height:340px;width:100%;object-fit:cover;object-position:top;display:block;background:#1b1f36}
-.noart{aspect-ratio:488/680;max-height:340px;display:grid;place-items:center;color:var(--mut);font:600 15px/1.2 ui-serif,Georgia,serif;padding:14px;text-align:center}
-.body{padding:12px 14px 14px;display:grid;gap:8px}
-.name{font:600 17px/1.2 ui-serif,Georgia,serif}
-.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.m{display:inline-grid;place-items:center;width:1.25em;height:1.25em;border-radius:50%;font:700 11px/1 ui-sans-serif,system-ui;font-style:normal;color:#1a1a1a;margin-right:2px}
-.owner{padding:2px 9px;border-radius:99px;background:rgba(255,255,255,.07);border:1px solid var(--line);font-size:12px;color:var(--mut)}
-.stbar{display:flex;height:7px;border-radius:9px;overflow:hidden;background:rgba(255,255,255,.08)}
-.stbar i{display:block;height:100%}.stbar .o{background:#85c997}.stbar .p{background:#8cc4f4}.stbar .x{background:#f1957a}
-.cnt{font-size:12px;color:var(--mut)}.cost{font-size:12px;color:#bfe9c9}
-.empty{color:var(--mut)}
-[hidden]{display:none!important}"#
-
+priv const GRID_CSS: str = r#".wrap{max-width:1240px;margin:0 auto;padding:var(--s5)}
+.hd{margin-bottom:var(--s5)}
+.bar{display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s5)}
+.bar button{min-height:44px;padding:var(--s2) var(--s4);border-radius:var(--radius-s);border:1px solid var(--line);background:none;color:var(--ink);font:inherit;cursor:pointer;transition:background-color var(--t-fast),transform var(--t-fast),filter var(--t-fast)}
+.bar button:hover{background:var(--line)}.bar button:active{transform:translateY(1px);filter:brightness(.8)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:var(--s5)}
+a.tile{display:flex;flex-direction:column;border-radius:var(--radius-m);overflow:hidden;background:var(--panel);border:1px solid var(--line);color:inherit;text-decoration:none;transition:transform var(--t-mid),border-color var(--t-mid)}
+a.tile:hover{transform:translateY(-3px);border-color:var(--dim)}
+a.tile:active{transform:translateY(1px)}
+.art{aspect-ratio:488/680;max-height:340px;width:100%;object-fit:cover;object-position:top;display:block;background:var(--line)}
+.noart{aspect-ratio:488/680;max-height:340px;display:grid;place-items:center;color:var(--dim);font:600 16px/1.2 var(--font-body);padding:var(--s4);text-align:center;background:var(--line)}
+.body{padding:var(--s3) var(--s4) var(--s4);display:grid;gap:var(--s2)}
+.name{font-size:20px}
+.tile .row{align-items:center;justify-content:space-between;gap:var(--s2);flex-wrap:nowrap}
+.owner{padding:var(--s1) var(--s3);border-radius:var(--radius-s);border:1px solid var(--line);font-size:13px;color:var(--dim)}
+.cnt{font-size:13px;color:var(--dim)}.cost{font-size:13px;color:var(--ink)}
+.empty{color:var(--dim)}"#
 priv const GRID_JS: str = r#"const bs=document.querySelectorAll('.bar button'),ts=document.querySelectorAll('a.tile');
 bs.forEach(b=>b.onclick=()=>{const o=b.dataset.o;bs.forEach(x=>x.classList.toggle('on',x===b));ts.forEach(t=>{t.hidden=o!==''&&t.dataset.owner!==o})});"#
 
@@ -34,15 +27,11 @@ priv fn gh(s: str) -> str {
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 }
 
-priv fn pip_color(k: str) -> str {
-    if k == "W" { "#f6f1d6" } else if k == "U" { "#8cc4f4" } else if k == "B" { "#a99fb0" } else if k == "R" { "#f1957a" } else { "#85c997" }
-}
-
 /// Which of WUBRG occur in `ident`, in WUBRG order.
 priv fn pips_html(ident: str) -> str {
     let out = ""
     for k in ["W", "U", "B", "R", "G"] {
-        if ident.contains(k) { out.push("<i class=\"m\" style=\"background:${pip_color(k)}\">$k</i>") }
+        if ident.contains(k) { out.push("<i class=\"m k-$k\">$k</i>") }
     }
     out
 }
@@ -104,5 +93,5 @@ pub fn decks_grid() -> str needs { sql.Db } fails { sql.Error } {
     let buttons = "<button class=\"on\" data-o=\"\">All</button>"
     for o in owners { buttons = "$buttons<button data-o=\"${gh(o.clone())}\">${gh(o.clone())}</button>" }
     let body = if tiles.is_empty() { "<p class=\"empty\">No decks saved yet.</p>" } else { "<div class=\"grid\">${std.text.join(tiles, "")}</div>" }
-    "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Decks · Marduk</title><style>$GRID_CSS</style></head><body><div class=\"wrap\"><h1>Decks</h1><div class=\"bar\">$buttons</div>$body</div><script>$GRID_JS</script></body></html>\n"
+    "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Decks · Marduk</title>$HEAD_LINKS<style>$SHARED_CSS\n$GRID_CSS</style></head><body><div class=\"wrap\"><header class=\"hd\">$MARK<div class=\"grow\"><div class=\"ttlw\"><h1>Decks</h1></div></div></header><div class=\"bar\">$buttons</div>$body</div><script>$GRID_JS</script></body></html>\n"
 }

@@ -232,7 +232,7 @@ test "a database from before card status gets the Moxfield column once, and keep
 }
 
 test "the tools over HTTP and MCP: save with statuses, get_deck, set_status, and the page's guarded routes" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
         let json = "Content-Type: application/json\r\n"

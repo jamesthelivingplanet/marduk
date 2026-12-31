@@ -19,6 +19,8 @@ priv const R_PAGE_STATUS: u32 = 16
 priv const R_PAGE_MOXFIELD: u32 = 17
 priv const R_PAGE_OWNER: u32 = 18
 priv const R_GRID: u32 = 19
+priv const R_ASSET: u32 = 20
+priv const R_FONT: u32 = 21
 
 /// The fields a tool may be given. They arrive as the JSON body, or (when a client sends plain arguments) in the query string.
 @derive(std.Json)
@@ -115,11 +117,13 @@ priv fn deck_tool(g: Given, want: Want) -> http.Response needs { sql.Db, http.Cl
 }
 
 /// The UTCP tool API: `GET /utcp` serves the manual, `POST /tools/<name>` runs one tool.
-layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
+layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/utcp", R_MANUAL)?
         b.add(.Get, "/healthz", R_HEALTH)?
         b.add(.Get, "/decks", R_GRID)?
+        b.add(.Get, "/assets/{name}", R_ASSET)?
+        b.add(.Get, "/assets/fonts/{name}", R_FONT)?
         b.add(.Get, "/decks/{id}", R_VIEW)?
         b.add(.Post, "/tools/save_deck", R_SAVE)?
         b.add(.Post, "/tools/get_curve", R_CURVE)?
@@ -151,7 +155,7 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
                 try {
                     http.Response.text(200, deck_view(id)?)
                         .with_content_type("text/html; charset=utf-8")
-                        .with_header("Content-Security-Policy", "default-src 'none'; img-src https://cards.scryfall.io data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'")
+                        .with_header("Content-Security-Policy", PAGE_CSP)
                 } catch {
                     Rejected { status, error, message } => http.Response.text(status, message.clone()),
                     e => http.Response.text(500, "The deck database failed: $e"),
@@ -257,11 +261,13 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock } {
                 try {
                     http.Response.text(200, decks_grid()?)
                         .with_content_type("text/html; charset=utf-8")
-                        .with_header("Content-Security-Policy", "default-src 'none'; img-src https://cards.scryfall.io data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+                        .with_header("Content-Security-Policy", PAGE_CSP)
                 } catch {
                     e => http.Response.text(500, "The deck database failed: $e"),
                 }
             },
+            R_ASSET => serve_css(assets_dir(), req.param(0) ?? ""),
+            R_FONT => serve_font(assets_dir(), req.param(0) ?? ""),
             R_MCP => run_mcp(req),
             R_MCP_OTHER | R_MCP_DELETE => problem(405, "method_not_allowed", "This MCP endpoint answers POST only.").with_header("Allow", "POST"),
             R_CURVE => deck_tool(read_args(req), Want.Curve),
