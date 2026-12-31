@@ -91,10 +91,10 @@ test "a stalled Scryfall times out into not_fetched and the cached snapshot is s
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
-        let first = save_deck(LIST, .None, .None)?
+        let first = save_plain(LIST, .None, .None)?
         http.ClientStubCtrl.clear_routes()
         http.ClientStubCtrl.on_error(.Post, http.StubMatch.Exact { path: "/cards/collection" }, http.RequestError.Timeout { phase: http.TimeoutPhase.Header })
-        let r = save_deck("${LIST}1 Brainstorm\n", .None, .Some(first.deck_id.clone()))?
+        let r = save_plain("${LIST}1 Brainstorm\n", .None, .Some(first.deck_id.clone()))?
         assert r.status == "incomplete"
         assert r.unknown_cards[0].reason == "not_fetched"
         assert r.data_from == "snapshot"

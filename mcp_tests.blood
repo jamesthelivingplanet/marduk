@@ -13,7 +13,7 @@ priv fn rpc(id: i64, method: str, params: str) -> http.Response needs { http.App
     http.call(.Post, "/mcp", JSON_H, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}")
 }
 
-test "MCP initialize names the server marduk and tools/list shows the six tools of /utcp" {
+test "MCP initialize names the server marduk and tools/list shows the eight tools of /utcp" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
         init_store()?
         let init = rpc(1, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}")
@@ -32,11 +32,11 @@ test "MCP initialize names the server marduk and tools/list shows the six tools 
             assert manual.contains(s.description)
             assert text.contains(s.description)
         }
-        assert specs().len() == 6
+        assert specs().len() == 8
         assert text.contains("\"inputSchema\"")
         assert text.contains("\"decklist\"") && text.contains("\"deck_id\"")
         // there is no other tool
-        assert text.split("\"inputSchema\"").len() == 7
+        assert text.split("\"inputSchema\"").len() == 9
     }
 }
 

@@ -6,7 +6,7 @@ test "save, then ask again: the second answer comes from the cache with no Scryf
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
-        let r = save_deck(LIST, .None, .None)?
+        let r = save_plain(LIST, .None, .None)?
         assert r.deck_id == "fire-ice"
         assert r.status == "complete"
         assert r.data_from == "scryfall"
@@ -42,10 +42,10 @@ test "a changed list with an unknown card while Scryfall is down returns the old
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
-        let first = save_deck(LIST, .None, .None)?
+        let first = save_plain(LIST, .None, .None)?
         http.ClientStubCtrl.clear_routes()
         http.ClientStubCtrl.on_post("/cards/collection", 503, "down")
-        let r = save_deck("${LIST}1 Brainstorm\n", .None, .Some(first.deck_id.clone()))?
+        let r = save_plain("${LIST}1 Brainstorm\n", .None, .Some(first.deck_id.clone()))?
         assert r.status == "incomplete"
         assert r.list_version == 2
         assert r.data_from == "snapshot"
@@ -74,7 +74,7 @@ test "a deck that never had a complete snapshot gets no numbers while its cards 
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 503, "down")
-        let r = save_deck(LIST, .None, .None)?
+        let r = save_plain(LIST, .None, .None)?
         assert r.status == "incomplete"
         assert r.snapshot.is_none()
         assert r.data_from == "none"
@@ -88,16 +88,16 @@ test "ids do not collide, unknown ids and empty lists are refused" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
-        let a = save_deck(LIST, .None, .None)?
-        let b = save_deck(LIST, .None, .None)?
+        let a = save_plain(LIST, .None, .None)?
+        let b = save_plain(LIST, .None, .None)?
         assert a.deck_id == "fire-ice"
         assert b.deck_id == "fire-ice-2"
         assert list_decks()?.decks.len() == 2
-        let named = save_deck(LIST, .Some("My Deck!"), .None)?
+        let named = save_plain(LIST, .Some("My Deck!"), .None)?
         assert named.deck_id == "my-deck"
-        let gone: Option<Reply> = try save_deck(LIST, .None, .Some("nope"))
+        let gone: Option<Reply> = try save_plain(LIST, .None, .Some("nope"))
         assert gone.is_none()
-        let empty: Option<Reply> = try save_deck("\n\n", .None, .None)
+        let empty: Option<Reply> = try save_plain("\n\n", .None, .None)
         assert empty.is_none()
     }
 }
@@ -106,7 +106,7 @@ test "view_url is the loopback page until the tailnet share is recorded, then th
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
-        let a = save_deck(LIST, .None, .None)?
+        let a = save_plain(LIST, .None, .None)?
         assert a.view_url == "http://127.0.0.1:8491/decks/fire-ice"
         meta_set("public_url", .Some("https://box.example.ts.net:8491"))?
         assert deck_numbers("fire-ice", Want.Curve)?.view_url == "https://box.example.ts.net:8491/decks/fire-ice"
@@ -119,7 +119,7 @@ test "cards older than 30 days are fetched again; if Scryfall is down the old co
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
-        let _ = save_deck(LIST, .None, .None)?
+        let _ = save_plain(LIST, .None, .None)?
         assert http.ClientStubCtrl.request_count() == 1
         let _ = sql"UPDATE cards SET fetched_at = fetched_at - 3456000".exec()?
 
@@ -146,7 +146,7 @@ test "delete_deck only describes the deck; remove_deck, the page's confirm, dele
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
-        let _ = save_deck(LIST, .None, .None)?
+        let _ = save_plain(LIST, .None, .None)?
 
         let p = delete_deck("fire-ice")?
         assert !p.deleted
@@ -166,4 +166,9 @@ test "delete_deck only describes the deck; remove_deck, the page's confirm, dele
         let preview: Option<DeleteReply> = try delete_deck("fire-ice")
         assert preview.is_none()
     }
+}
+
+/// `save_deck` without statuses or a Moxfield link, as most tests use it.
+pub fn save_plain(list_text: str, name: Option<str>, deck_id: Option<str>) -> Reply needs { sql.Db, http.Client, std.sys.Clock } fails { sql.Error, Rejected } {
+    save_deck(list_text, name, deck_id, .None, .None)?
 }

@@ -8,7 +8,7 @@ Marduk saves Commander decklists, caches [Scryfall](https://scryfall.com/docs/ap
 questions about a deck as tools: mana curve, color pips and identity, lands, commander legality. **Code computes every number; the agent only
 explains them.** It also serves a self-contained web page per deck for studying the cards.
 
-It speaks two tool protocols on one port, with the same six tools in both: **UTCP** (`GET /utcp`, `POST /tools/<name>`) and **MCP** (`POST /mcp`).
+It speaks two tool protocols on one port, with the same eight tools in both: **UTCP** (`GET /utcp`, `POST /tools/<name>`) and **MCP** (`POST /mcp`).
 
 > **Honest note:** Blood is a pre-alpha language and its standard library is unaudited. Marduk listens on `127.0.0.1` only and has no login:
 > put a private network or a proxy in front of it, never the open internet.
@@ -17,15 +17,31 @@ It speaks two tool protocols on one port, with the same six tools in both: **UTC
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `save_deck` | `decklist`, optional `name`, optional `deck_id` | `deck_id`, curve, colors, lands and commander legality. With `deck_id` it replaces that deck's list (new list version, new snapshot) |
+| `save_deck` | `decklist`, optional `name`, `deck_id`, `statuses`, `moxfield_url` | `deck_id`, curve, colors, lands and commander legality, plus `status_summary` and `statuses_changed`. With `deck_id` it replaces that deck's list (new list version, new snapshot) |
+| `get_deck` | `deck_id`, optional `only` (`owned`, `proxy` or `missing`) | every card with `qty`, `commander`, `owned`, `proxy`, `missing`, a `summary`, the Moxfield link; with `only=proxy` or `missing` also `text`, one `qty name` line per card (no Scryfall access) |
+| `set_status` | `deck_id`, optional `set` + `names`, optional `cards` | changes which copies are owned, proxies or missing; the list and `list_version` do not change |
 | `get_curve` | `deck_id` | mana value counts of nonland cards, average mana value |
 | `get_colors` | `deck_id` | color pips, hybrid/Phyrexian buckets, color identity per color, commander identity, off-identity cards |
 | `get_lands` | `deck_id` | land count, modal double-faced spell-lands counted apart, basics by name, nonbasics, lands by type line |
-| `list_decks` | none | saved decks, their list version and last snapshot date (no Scryfall access) |
+| `list_decks` | none | saved decks, their list version, how many cards are owned, proxy and missing, and last snapshot date (no Scryfall access) |
 | `delete_deck` | `deck_id` | **does not delete.** Returns the deck's name, commanders, card count and `view_url`; the agent tells the user to press *Delete deck* on the page |
 
-Every deck reply carries a `view_url`. `save_deck` takes its arguments in a `body` object (the decklist is too long for a URL); the other tools
-take flat arguments (`deck_id`). Plain query-string arguments work for all of them.
+Every deck reply carries a `view_url`. `save_deck` and `set_status` take their arguments in a `body` object (they are too long for a URL); the other
+tools take flat arguments (`deck_id`, `only`). Plain query-string arguments work for the flat ones.
+
+## Card status (owned, proxy, missing)
+
+Each card of a deck has copies that are owned, proxies, or missing. A card with no status is fully owned, so existing decks need nothing. For every card
+`owned + proxy + missing` must equal its copies in the list (a count left out is 0); if any card in a call breaks that, or a name is not in the deck or
+matches two cards, the whole call is rejected, nothing is saved, and the error names the cards. Names ignore case and punctuation, and a double-faced
+card can be named by its front face; the list's own spelling comes back. The commander is a card like any other.
+
+- `set_status` takes `set` (`owned`, `proxy` or `missing`) with optional `names` (all copies of those cards; no names means the whole deck), and/or
+  `cards: [{name, owned, proxy, missing}]` for an exact split. `set` is applied first, then `cards`.
+- `save_deck` can carry `statuses` (same shape as `cards`) and `moxfield_url` (`https://moxfield.com/decks/...`; an empty string clears it). Sending the
+  same list again with only these keeps `list_version`.
+- Statuses never change the list, its version or its dates. When `save_deck` changes the list, statuses of cards no longer in it are dropped, and if a card
+  now has fewer copies than its proxy + missing, `missing` shrinks first, then `proxy`; each change is listed in `saved.status_adjusted`.
 
 ## Quick start
 
@@ -49,7 +65,7 @@ Settings are environment variables:
 
 - **UTCP:** `GET /utcp` serves the manual; each tool is `POST /tools/<name>` with a JSON body.
 - **MCP:** `POST /mcp` speaks MCP over streamable HTTP (stateless: one JSON answer per POST, no session; `GET` and `DELETE` answer `405`). The
-  server name is `marduk`, with the same six tools, names, descriptions and input schemas as `/utcp`: both are built from one list (`specs()` in
+  server name is `marduk`, with the same eight tools, names, descriptions and input schemas as `/utcp`: both are built from one list (`specs()` in
   `manual.blood`). Tool failures come back as MCP tool errors (`isError: true`).
 
 Neither endpoint has a token of its own: who can reach the port is the network's job.
@@ -64,11 +80,19 @@ Sideboard, maybeboard and companion sections are counted and ignored. Lines that
 ## Deck page
 
 Every reply's `view_url` (`http://127.0.0.1:8491/decks/<deck_id>`) is one self-contained HTML page (about 60 KB for 100 cards, no libraries).
-Cards show as Scryfall images (lazy-loaded; offline they fall back to a text face). Hover tilts a card with a holographic shine, cards can be dragged
-around (Reset layout puts them back), and a click opens a large view with flip for double-faced cards and prev/next. A Categories / Whole deck switch
+Cards show as Scryfall images (lazy-loaded; offline they fall back to a text face). Hover tilts a card with a holographic shine; press and hold a card
+for about 300 ms to lift it and move it around, and it snaps back to its place on release (a plain click opens the large view with flip for double-faced cards and prev/next). Card names there and in the list link to Scryfall. A Categories / Whole deck / List switch
 groups the cards (creatures, instants, sorceries, artifacts, enchantments, planeswalkers, lands) or shows one grid with the commander first. A panel
 shows the curve, pips, lands and commander checks from the same code-computed numbers, with the "cards as of" date. Incomplete decks show a banner,
 the snapshot's numbers labelled with their list version, and the unknown cards as dashed placeholders.
+
+Status on the page: a summary line (`X owned · Y proxy · Z missing of N`), an All / Owned / Proxy / Missing filter that applies to the grid and the list,
+and a small badge on cards with proxy or missing copies. With the Proxy or Missing filter on, *Copy list* copies one `qty name` line per card using that
+status's count. The *List* tab is a table (qty, name, type, mana value, and owned / proxy / missing steppers that move a copy between columns); tick rows
+and use *Mark selected* to set them all at once. Changes are saved with `POST /decks/<id>/status` (it needs the `X-Marduk: status` header, like delete,
+and runs the same code as `set_status`); errors show inline. The side panel has a Moxfield link field (`POST /decks/<id>/moxfield`, same header; empty
+clears it) and a *Copy for Moxfield* button that copies the decklist (a Commander section, then `qty name` lines) and opens the saved Moxfield link, or
+moxfield.com when there is none. Marduk makes no calls to Moxfield.
 
 Deleting a deck is the person's action: the page's *Delete deck…* button opens a confirm dialog and then calls `POST /decks/<id>/delete` (it needs
 the `X-Marduk: delete` header, which a cross-site form post can't send). The agent's `delete_deck` tool only describes the deck. Cards stay cached.

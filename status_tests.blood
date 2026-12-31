@@ -1,0 +1,289 @@
+namespace marduk
+
+priv fn st_failed() -> Rejected { Rejected { status: 0, error: "x", message: "x" } }
+
+priv fn st_counts(deck_id: str, name: str) -> StatusEntry needs { sql.Db } fails { sql.Error, Rejected } {
+    for e in deck_status(deck_id, .None)?.entries {
+        if e.name == name { return e.clone() }
+    }
+    fail st_failed()
+}
+
+priv fn st_card(name: str, owned: i64, proxy: i64, missing: i64) -> StatusIn {
+    StatusIn { name: .Some(name.clone()), owned: .Some(owned), proxy: .Some(proxy), missing: .Some(missing) }
+}
+
+priv fn st_rejected(deck_id: str, cards: Vec<StatusIn>) -> str needs { sql.Db } {
+    try { let _ = set_status(deck_id, .None, [], cards)?
+        "accepted" } catch {
+        Rejected { message, .. } => message.clone(),
+        e => "storage: $e",
+    }
+}
+
+test "new decks and unmarked cards are fully owned" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let r = save_plain(LIST, .None, .None)?
+        let s = r.status_summary ?? fail st_failed()
+        assert s.total == 6 && s.owned == 6 && s.proxy == 0 && s.missing == 0
+        assert (r.statuses_changed ?? 99) == 0
+        let d = deck_status("fire-ice", .None)?
+        assert d.entries.len() == 5
+        assert d.entries[0].owned == 1 && d.entries[0].commander
+        assert d.moxfield_url == ""
+        let ds = list_decks()?.decks
+        assert ds[0].owned == 6 && ds[0].proxy == 0 && ds[0].missing == 0
+    }
+}
+
+test "the sum rule: owned + proxy + missing must equal the copies, and a bad card rejects the whole call" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let ok = set_status("fire-ice", .None, [], [st_card("Relentless Rats", 1, 1, 0), st_card("Sol Ring", 0, 0, 1)])?
+        assert ok.statuses_changed == 2
+        assert ok.summary.owned == 4 && ok.summary.proxy == 1 && ok.summary.missing == 1
+        assert !ok.list_changed
+        // two copies cannot be 1 + 2, and Sol Ring would be fine on its own: nothing is saved
+        let msg = st_rejected("fire-ice", [st_card("Sol Ring", 1, 0, 0), st_card("Relentless Rats", 1, 2, 0)])
+        assert msg.contains("Relentless Rats") && msg.contains("2 copies") && !msg.contains("accepted")
+        assert st_counts("fire-ice", "Sol Ring")?.missing == 1
+        assert st_counts("fire-ice", "Relentless Rats")?.proxy == 1
+        // too few is wrong too, and a count left out is 0
+        assert st_rejected("fire-ice", [st_card("Relentless Rats", 1, 0, 0)]).contains("Relentless Rats")
+        let partial = set_status("fire-ice", .None, [], [StatusIn { name: .Some("Relentless Rats"), owned: .None, proxy: .Some(2), missing: .None }])?
+        assert partial.summary.proxy == 2
+        // a negative count is refused
+        assert st_rejected("fire-ice", [st_card("Relentless Rats", 3, -1, 0)]).contains("negative")
+        // an unknown name is refused and named
+        assert st_rejected("fire-ice", [st_card("Black Lotus", 1, 0, 0)]).contains("Black Lotus")
+    }
+}
+
+test "names match without case or punctuation, and by front face of a double-faced card; the list's spelling comes back" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain("Commander\n1 Cloud, Midgar Mercenary\n\n1 Rogue's Passage\n1 Fire // Ice\n1 Hammer of Nazahn\n", .Some("Cloud"), .None)?
+        // "FIRE" and "Fire // Ice" are the same entry, so naming both is fine
+        let both = set_status("cloud", .Some("proxy"), ["Cloud Midgar Mercenary", "rogues passage", "FIRE", "Fire // Ice"], [])?
+        assert both.summary.proxy == 3
+        let d = deck_status("cloud", .Some("proxy"))?
+        assert d.entries.len() == 3
+        assert d.text == .Some("1 Cloud, Midgar Mercenary\n1 Rogue's Passage\n1 Fire // Ice")
+        assert d.summary.owned == 1
+        assert st_counts("cloud", "Cloud, Midgar Mercenary")?.commander
+        let _ = set_status("cloud", .Some("owned"), ["Fire // Ice"], [])?
+        assert deck_status("cloud", .Some("proxy"))?.entries.len() == 2
+    }
+}
+
+test "a name matching two entries is refused" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain("1 Fire // Ice\n1 Fire // Brimstone\n", .Some("Two"), .None)?
+        let msg = st_rejected("two", [st_card("Fire", 0, 1, 0)])
+        assert msg.contains("matches several") && msg.contains("Fire // Ice") && msg.contains("Fire // Brimstone")
+        // the full name still works
+        assert set_status("two", .None, [], [st_card("Fire // Ice", 0, 1, 0)])?.summary.proxy == 1
+    }
+}
+
+test "statuses never touch the list, its version or its dates" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let before = deck_get("fire-ice")? ?? fail st_failed()
+        let _ = sql"UPDATE decks SET updated_at = 77 WHERE id = 'fire-ice'".exec()?
+        let s = set_status("fire-ice", .Some("missing"), [], [])?
+        assert s.summary.missing == 6 && s.summary.owned == 0
+        assert s.list_version == 1 && !s.list_changed
+        let after = deck_get("fire-ice")? ?? fail st_failed()
+        assert after.list_text == before.list_text && after.version == 1 && after.updated_at == 77
+        // sending the same list again with statuses and a Moxfield link keeps the version
+        let r = save_deck(LIST, .None, .Some("fire-ice"), .Some([st_card("Sol Ring", 0, 1, 0)]), .Some("https://moxfield.com/decks/abc"))?
+        assert r.list_version == 1
+        assert (r.saved ?? fail st_failed()).list_changed == false
+        assert (r.statuses_changed ?? 0) == 1
+        assert deck_get("fire-ice")?.unwrap_or(after.clone()).updated_at == 77
+        assert deck_status("fire-ice", .None)?.moxfield_url == "https://moxfield.com/decks/abc"
+        // an empty string clears the link; leaving it out keeps it
+        let _ = save_deck(LIST, .None, .Some("fire-ice"), .None, .None)?
+        assert deck_status("fire-ice", .None)?.moxfield_url != ""
+        let _ = save_deck(LIST, .None, .Some("fire-ice"), .None, .Some(""))?
+        assert deck_status("fire-ice", .None)?.moxfield_url == ""
+    }
+}
+
+test "save_deck checks statuses and the Moxfield link before saving anything" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let bad = st_fails_save("${LIST}1 Brainstorm\n", .None, .Some("fire-ice"), .Some([st_card("Relentless Rats", 5, 0, 0)]), .None)
+        assert bad
+        assert deck_get("fire-ice")?.unwrap_or(deck_get("fire-ice")? ?? fail st_failed()).version == 1
+        let new_deck = st_fails_save(LIST, .Some("Fresh"), .None, .Some([st_card("Sol Ring", 0, 0, 2)]), .None)
+        assert new_deck
+        assert deck_get("fresh")?.is_none()
+        let bad_url = st_fails_save(LIST, .None, .Some("fire-ice"), .None, .Some("https://example.com/decks/x"))
+        assert bad_url
+        assert (!st_fails_save(LIST, .None, .Some("fire-ice"), .None, .Some("https://www.moxfield.com/decks/x")))
+    }
+}
+
+test "a list change drops removed cards and shrinks missing before proxy, and says so" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain("1 Fire // Ice\n4 Relentless Rats\n1 Sol Ring\n", .Some("Shrink"), .None)?
+        let _ = set_status("shrink", .None, [], [st_card("Relentless Rats", 1, 2, 1), st_card("Sol Ring", 0, 0, 1)])?
+        assert sql"SELECT COUNT(*) FROM card_status WHERE deck_id = 'shrink'".scalar<i64>()? == 2
+        // Rats 4 -> 2 (proxy 2, missing 1: over by 1, missing goes first); Sol Ring is gone
+        let r = save_plain("1 Fire // Ice\n2 Relentless Rats\n1 Delver of Secrets\n", .None, .Some("shrink"))?
+        let saved = r.saved ?? fail st_failed()
+        assert saved.list_changed && r.list_version == 2
+        assert saved.status_adjusted.len() == 1 && saved.status_adjusted[0].contains("Relentless Rats")
+        let rats = st_counts("shrink", "Relentless Rats")?
+        assert rats.proxy == 2 && rats.missing == 0 && rats.owned == 0
+        assert sql"SELECT COUNT(*) FROM card_status WHERE deck_id = 'shrink'".scalar<i64>()? == 1
+        // down to 1 copy: missing was already 0, so proxy shrinks
+        let r2 = save_plain("1 Fire // Ice\n1 Relentless Rats\n", .None, .Some("shrink"))?
+        assert (r2.saved ?? fail st_failed()).status_adjusted.len() == 1
+        assert st_counts("shrink", "Relentless Rats")?.proxy == 1
+        // growing the list does not adjust anything
+        let r3 = save_plain("1 Fire // Ice\n3 Relentless Rats\n", .None, .Some("shrink"))?
+        assert (r3.saved ?? fail st_failed()).status_adjusted.is_empty()
+        assert st_counts("shrink", "Relentless Rats")?.owned == 2
+    }
+}
+
+test "set_status: set with names, set for the whole deck, set then cards, and nothing to do" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let a = set_status("fire-ice", .Some("proxy"), ["Relentless Rats", "Sol Ring"], [])?
+        assert a.summary.proxy == 3 && a.statuses_changed == 2
+        let b = set_status("fire-ice", .Some("missing"), [], [])?
+        assert b.summary.missing == 6 && b.statuses_changed == 5
+        // set first, then cards refine it
+        let c = set_status("fire-ice", .Some("owned"), [], [st_card("Relentless Rats", 0, 1, 1)])?
+        assert c.summary.owned == 4 && c.summary.proxy == 1 && c.summary.missing == 1
+        assert sql"SELECT COUNT(*) FROM card_status WHERE deck_id = 'fire-ice'".scalar<i64>()? == 1
+        // an unknown name in `names` rejects, and so does a bad `set`
+        assert st_fails_set("fire-ice", .Some("proxy"), ["Nope"], [])
+        assert st_fails_set("fire-ice", .Some("lost"), [], [])
+        assert st_fails_set("fire-ice", .None, [], [])
+        assert st_fails_set("zzz", .Some("owned"), [], [])
+        assert st_counts("fire-ice", "Relentless Rats")?.proxy == 1
+    }
+}
+
+test "get_deck exports the text of proxies or missing cards in list order, with the commander, using that status's count" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let _ = set_status("fire-ice", .None, [], [st_card("Fire // Ice", 0, 0, 1), st_card("Relentless Rats", 0, 1, 1), st_card("Sol Ring", 0, 1, 0)])?
+        let p = deck_status("fire-ice", .Some("proxy"))?
+        assert p.text == .Some("1 Sol Ring\n1 Relentless Rats")
+        assert p.entries.len() == 2
+        let m = deck_status("fire-ice", .Some("missing"))?
+        assert m.text == .Some("1 Fire // Ice\n1 Relentless Rats")
+        let o = deck_status("fire-ice", .Some("owned"))?
+        assert o.text.is_none() && o.entries.len() == 2
+        assert o.summary.total == 6 && o.summary.proxy == 2 && o.summary.missing == 2
+        assert deck_status("fire-ice", .None)?.text.is_none()
+        assert st_fails_get("fire-ice", .Some("bogus"))
+        assert st_fails_get("zzz", .None)
+        assert deck_status("fire-ice", .None)?.view_url == "http://127.0.0.1:8491/decks/fire-ice"
+        let ds = list_decks()?.decks
+        assert ds[0].owned == 2 && ds[0].proxy == 2 && ds[0].missing == 2
+    }
+}
+
+test "deleting a deck removes its card statuses" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let _ = save_plain(LIST, .None, .None)?
+        let _ = set_status("fire-ice", .Some("proxy"), [], [])?
+        assert sql"SELECT COUNT(*) FROM card_status".scalar<i64>()? == 5
+        let _ = remove_deck("fire-ice")?
+        assert sql"SELECT COUNT(*) FROM card_status".scalar<i64>()? == 0
+    }
+}
+
+test "a database from before card status gets the Moxfield column once, and keeps its decks" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        sql.exec_script("CREATE TABLE decks(id TEXT PRIMARY KEY, name TEXT NOT NULL, version INTEGER NOT NULL, list_text TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL); INSERT INTO decks VALUES('old', 'Old', 3, '1 Sol Ring', 1, 2)")?
+        init_store()?
+        init_store()?
+        let d = deck_get("old")? ?? fail st_failed()
+        assert d.version == 3 && d.moxfield_url == ""
+        assert deck_status("old", .None)?.summary.owned == 1
+    }
+}
+
+test "the tools over HTTP and MCP: save with statuses, get_deck, set_status, and the page's guarded routes" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), DeckApi } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let json = "Content-Type: application/json\r\n"
+        let saved = http.call(.Post, "/tools/save_deck", json, "{\"body\":{\"decklist\":\"Commander\\n1 Fire // Ice\\n\\n1 Sol Ring\\n2 Relentless Rats\\n\",\"name\":\"Izzet\",\"statuses\":[{\"name\":\"relentless rats\",\"owned\":1,\"proxy\":1}],\"moxfield_url\":\"https://moxfield.com/decks/q\"}}")
+        assert saved.status == 200
+        let t = match saved.body { .Text(x) => x.clone(), _ => "" }
+        assert t.contains("\"status_summary\":{\"total\":4,\"owned\":3,\"proxy\":1,\"missing\":0}") && t.contains("\"statuses_changed\":1")
+        let bad = http.call(.Post, "/tools/save_deck", json, "{\"body\":{\"decklist\":\"1 Sol Ring\\n\",\"statuses\":[{\"name\":\"Sol Ring\",\"proxy\":2}]}}")
+        assert bad.status == 400
+        let g = http.call(.Post, "/tools/get_deck", json, "{\"deck_id\":\"izzet\",\"only\":\"proxy\"}")
+        let gt = match g.body { .Text(x) => x.clone(), _ => "" }
+        assert g.status == 200 && gt.contains("\"text\":\"1 Relentless Rats\"") && gt.contains("https://moxfield.com/decks/q")
+        assert http.call(.Post, "/tools/get_deck?deck_id=izzet&only=missing").status == 200
+        assert http.call(.Post, "/tools/get_deck?deck_id=izzet&only=zzz").status == 400
+        assert http.call(.Post, "/tools/get_deck").status == 400
+        let s = http.call(.Post, "/tools/set_status", json, "{\"body\":{\"deck_id\":\"izzet\",\"set\":\"missing\",\"names\":[\"sol ring\"]}}")
+        let st = match s.body { .Text(x) => x.clone(), _ => "" }
+        assert s.status == 200 && st.contains("\"list_changed\":false") && st.contains("\"missing\":1")
+        assert http.call(.Post, "/tools/set_status", json, "{\"body\":{\"deck_id\":\"izzet\"}}").status == 400
+        // the page's routes need the header
+        assert http.call(.Post, "/decks/izzet/status", json, "{\"set\":\"proxy\"}").status == 403
+        let page = http.call(.Post, "/decks/izzet/status", "Content-Type: application/json\r\nX-Marduk: status\r\n", "{\"set\":\"proxy\",\"names\":[\"Fire\"]}")
+        let pt = match page.body { .Text(x) => x.clone(), _ => "" }
+        assert page.status == 200 && pt.contains("\"entries\"") && pt.contains("\"proxy\":2")
+        let pbad = http.call(.Post, "/decks/izzet/status", "Content-Type: application/json\r\nX-Marduk: status\r\n", "{\"cards\":[{\"name\":\"Sol Ring\",\"owned\":3}]}")
+        assert pbad.status == 400
+        assert http.call(.Post, "/decks/izzet/moxfield", json, "{\"moxfield_url\":\"\"}").status == 403
+        let mox = http.call(.Post, "/decks/izzet/moxfield", "Content-Type: application/json\r\nX-Marduk: status\r\n", "{\"moxfield_url\":\"\"}")
+        assert mox.status == 200 && deck_status("izzet", .None)?.moxfield_url == ""
+        assert http.call(.Post, "/decks/izzet/moxfield", "Content-Type: application/json\r\nX-Marduk: status\r\n", "{\"moxfield_url\":\"http://evil\"}").status == 400
+        // MCP
+        let mc = http.call(.Post, "/mcp", "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_deck\",\"arguments\":{\"deck_id\":\"izzet\",\"only\":\"missing\"}}}")
+        let mt = match mc.body { .Text(x) => x.clone(), _ => "" }
+        assert mt.contains("1 Sol Ring") && !mt.contains("\"isError\":true")
+        let ms = http.call(.Post, "/mcp", "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n", "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"set_status\",\"arguments\":{\"body\":{\"deck_id\":\"izzet\",\"cards\":[{\"name\":\"Sol Ring\",\"proxy\":5}]}}}}")
+        let mst = match ms.body { .Text(x) => x.clone(), _ => "" }
+        assert mst.contains("\"isError\":true") && mst.contains("Sol Ring")
+    }
+}
+
+priv fn st_fails_set(deck_id: str, set: Option<str>, names: Vec<str>, cards: Vec<StatusIn>) -> bool needs { sql.Db } {
+    let r: Option<SetReply> = try set_status(deck_id, set, names, cards)
+    r.is_none()
+}
+
+priv fn st_fails_get(deck_id: str, only: Option<str>) -> bool needs { sql.Db } {
+    let r: Option<DeckStatus> = try deck_status(deck_id, only)
+    r.is_none()
+}
+
+priv fn st_fails_save(list: str, name: Option<str>, id: Option<str>, statuses: Option<Vec<StatusIn>>, mox: Option<str>) -> bool needs { sql.Db, http.Client, std.sys.Clock } {
+    let r: Option<Reply> = try save_deck(list, name, id, statuses, mox)
+    r.is_none()
+}

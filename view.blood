@@ -16,12 +16,16 @@ pub struct ViewCard {
     pub r: str
     pub s: str
     pub land: str
+    /// Position of this card's entry in `ViewData.entries`, which holds the list's own name and the status counts.
+    pub e: u64
 }
 
 @derive(std.Json)
 pub struct ViewData {
     pub reply: Reply
     pub cards: Vec<ViewCard>
+    pub entries: Vec<StatusEntry>
+    pub moxfield_url: str
 }
 
 priv fn html_escape(s: str) -> str {
@@ -49,14 +53,20 @@ pub fn deck_view(deck_id: str) -> str needs { sql.Db, http.Client, std.sys.Clock
     let keys: Vec<str> = parsed.entries.map { e => e.key.clone() }
     let cards = cards_get(keys)?
     let out: Vec<ViewCard> = []
+    let adjusted: Vec<str> = []
+    let items = items_for(parsed.entries.clone(), status_rows(row.id)?, mut adjusted)
+    r.status_summary = .Some(summary_of(items.clone()))
+    let at: u64 = 0
     for e in parsed.entries {
+        at += 1
         if cards.get_view(e.key) is .Some(c) {
             out.push(ViewCard {
+                e: at - 1,
                 n: c.name.clone(), q: e.qty, cmd: e.commander, mv: c.mana_value, cost: c.pip_cost.clone(), t: c.type_line.clone(),
                 id: c.color_identity.clone(), tx: c.oracle_text.clone(), img: c.image_uri.clone(), back: c.back_image_uri.clone(),
                 r: c.rarity.clone(), s: c.set_code.clone(), land: c.land.clone(),
             })
         }
     }
-    render_page(ViewData { reply: r, cards: out })
+    render_page(ViewData { reply: r, cards: out, entries: entries_of(items), moxfield_url: row.moxfield_url.clone() })
 }

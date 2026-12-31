@@ -1,7 +1,7 @@
 namespace marduk
 
 // MCP over HTTP (streamable, one JSON response per POST, no server-side session).
-// The tools are the same six as in `/utcp`: the catalog is built from `specs()`, so names,
+// The tools are the same eight as in `/utcp`: the catalog is built from `specs()`, so names,
 // descriptions and input schemas are the manual's own.
 
 pub const SERVER_NAME: str = "marduk"
@@ -82,7 +82,23 @@ priv fn tool_result(name: str, args: str) -> mcp.Tool.Result needs { sql.Db, htt
         let .Some(list) = g.decklist.clone() else {
             return failed("missing_decklist", "save_deck needs `decklist`: the whole list, one `1 Card Name` per line, with the commander marked.")
         }
-        try { mcp.Tool.Result.text(std.json.encode(save_deck(list, g.name.clone(), g.deck_id.clone())?)) } catch {
+        try { mcp.Tool.Result.text(std.json.encode(save_deck(list, g.name.clone(), g.deck_id.clone(), g.statuses.clone(), g.moxfield_url.clone())?)) } catch {
+            Rejected { error, message, .. } => failed(error, message),
+            e => failed("storage", "The deck database failed: $e"),
+        }
+    } else if name == "get_deck" {
+        let .Some(id) = g.deck_id.clone() else {
+            return failed("missing_deck_id", "get_deck needs `deck_id`. Use list_decks to find one.")
+        }
+        try { mcp.Tool.Result.text(std.json.encode(deck_status(id, g.only.clone())?)) } catch {
+            Rejected { error, message, .. } => failed(error, message),
+            e => failed("storage", "The deck database failed: $e"),
+        }
+    } else if name == "set_status" {
+        let .Some(id) = g.deck_id.clone() else {
+            return failed("missing_deck_id", "set_status needs `deck_id`. Use list_decks to find one.")
+        }
+        try { mcp.Tool.Result.text(std.json.encode(set_status(id, g.set.clone(), g.names.clone(), g.cards.clone())?)) } catch {
             Rejected { error, message, .. } => failed(error, message),
             e => failed("storage", "The deck database failed: $e"),
         }

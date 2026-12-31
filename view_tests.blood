@@ -4,7 +4,7 @@ test "the page embeds the deck, escapes the title and cannot be broken out of th
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         init_store()?
         http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
-        let saved = save_deck(LIST, .Some("<b>Evil</b> </script><script>alert(1)</script>"), .None)?
+        let saved = save_plain(LIST, .Some("<b>Evil</b> </script><script>alert(1)</script>"), .None)?
         let html = deck_view(saved.deck_id)?
         assert html.contains("&lt;b&gt;Evil&lt;/b&gt;")
         assert html.contains("<\\/script><script>alert(1)<\\/script>")
@@ -13,5 +13,20 @@ test "the page embeds the deck, escapes the title and cannot be broken out of th
         assert html.split("</script>").len() == 2
         assert !html.contains("__TITLE__")
         assert !html.contains("/*DATA*/null")
+    }
+}
+
+test "the page carries each entry's status counts, the Moxfield link and the status summary, and no saved drag offsets" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let saved = save_deck(LIST, .None, .None, .Some([StatusIn { name: .Some("Sol Ring"), owned: .Some(0), proxy: .Some(1), missing: .None }]), .Some("https://moxfield.com/decks/abc"))?
+        let html = deck_view(saved.deck_id)?
+        assert html.contains("\"entries\":[") && html.contains("\"name\":\"Sol Ring\",\"qty\":1,\"commander\":false,\"owned\":0,\"proxy\":1,\"missing\":0")
+        assert html.contains("\"moxfield_url\":\"https://moxfield.com/decks/abc\"")
+        assert html.contains("\"status_summary\":{\"total\":6,\"owned\":5,\"proxy\":1,\"missing\":0}")
+        assert html.contains("data-v=list") && html.contains("post('status'") && html.contains("Copy for Moxfield")
+        assert !html.contains("Reset layout") && !html.contains("off=new Map")
+        assert html.contains("https://scryfall.com/search?q=")
     }
 }

@@ -45,8 +45,8 @@ button{font:inherit;color:var(--ink);cursor:pointer}
 .grp.shut>h2 u{transform:rotate(-45deg)}.grp.shut .grid{display:none}.grp.shut{margin-bottom:16px}
 select:disabled{opacity:.45}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:22px 18px}
-.cell{position:relative;transform:translate3d(var(--dx,0px),var(--dy,0px),0);touch-action:pan-y pinch-zoom;user-select:none;-webkit-touch-callout:none;-webkit-user-select:none}
-.cell.drag{z-index:999}.cell.drag .card{--s:1.09;box-shadow:0 30px 60px rgba(0,0,0,.65)}
+.cell{position:relative;transform:translate3d(var(--dx,0px),var(--dy,0px),0);transition:transform .2s ease-out;touch-action:pan-y pinch-zoom;user-select:none;-webkit-touch-callout:none;-webkit-user-select:none}
+.cell.drag{z-index:999;transition:none}.cell.drag .card{--s:1.09;box-shadow:0 30px 60px rgba(0,0,0,.65)}
 .card{position:relative;aspect-ratio:488/680;border-radius:4.7%/3.4%;overflow:hidden;background:linear-gradient(160deg,#1c2140,#12152a);cursor:grab;
 box-shadow:0 6px 18px rgba(0,0,0,.45);transform:perspective(900px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) scale(var(--s,1));transition:transform .16s ease-out,box-shadow .25s}
 .cell:hover .card{--s:1.045;box-shadow:0 20px 44px rgba(0,0,0,.6)}
@@ -70,11 +70,21 @@ box-shadow:0 6px 18px rgba(0,0,0,.45);transform:perspective(900px) rotateX(var(-
 .mod h2{margin:0;font:600 28px/1.1 ui-serif,Georgia,serif}.mod .tx{white-space:pre-line;color:#cfd4ea}
 .mod .row .btn{padding:7px 12px}.btn.danger{color:#ff9a9a;border-color:rgba(255,120,120,.35)}.btn.danger:hover{background:rgba(255,90,90,.16)}.ask{max-width:380px;text-align:center;display:grid;gap:12px;padding:26px;border-radius:16px;background:#14162a;border:1px solid rgba(255,255,255,.12);box-shadow:0 30px 80px rgba(0,0,0,.6)}.ask h2{font-size:22px}.ask .row{justify-content:center}.ask .err{color:#ff9a9a;min-height:1.2em;font-size:13px}.gone{display:grid;place-items:center;min-height:70vh;text-align:center;color:#cfd4ea;font:600 22px/1.4 ui-serif,Georgia,serif}
 @media(prefers-reduced-motion:reduce){.card{transition:none}.cell:hover .card{--s:1}}
+[hidden]{display:none!important}
+.statline{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin:0 0 14px}.statline b{font-weight:600}
+.seg{display:inline-flex;gap:3px;padding:3px;background:var(--glass);border:1px solid var(--line);border-radius:10px}.seg button{padding:4px 12px;border-radius:7px;background:none;border:0;color:var(--mut)}.seg button.on{background:var(--acc);color:#fff}
+.bdg{position:absolute;z-index:2;left:8px;top:8px;display:flex;gap:4px;font:700 11px/1 ui-sans-serif,system-ui}.bdg i{font-style:normal;padding:4px 7px;border-radius:99px;border:1px solid var(--line);background:rgba(8,10,20,.82)}.bdg .p{color:#9ec5ff}.bdg .m{color:#ff9d8a}
+a.nm{color:inherit;text-decoration:underline;text-decoration-color:rgba(255,255,255,.3);text-underline-offset:3px}a.nm:hover{color:var(--gold)}
+.lt{width:100%;border-collapse:collapse;font-size:13px}.lt th{position:sticky;top:0;text-align:left;font:600 11px/1 ui-sans-serif,system-ui;letter-spacing:.1em;text-transform:uppercase;color:var(--mut);padding:8px 8px;background:#0e1122}.lt td{padding:5px 8px;border-top:1px solid var(--line);vertical-align:middle}.lt tr:hover td{background:rgba(255,255,255,.03)}.lt td.n{text-align:right;color:var(--mut)}
+.stp{display:inline-flex;align-items:center;gap:2px}.stp button{width:22px;height:22px;padding:0;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid var(--line);line-height:1}.stp button:hover{background:rgba(255,255,255,.16)}.stp span{min-width:1.6em;text-align:center;font-variant-numeric:tabular-nums}.stp.z span{color:var(--mut)}
+.lbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}.lerr{color:#ff9a9a;min-height:1.2em;font-size:13px;margin:0 0 8px}
+.mox input{margin-bottom:6px}.mox .err{color:#ff9a9a;font-size:12px;min-height:1em}
 </style></head><body>
 <div class=wrap id=app></div>
 <div class=mod id=mod><div class=in id=modin></div></div>
 <script>
-const D=/*DATA*/null,R=D.reply,C=D.cards;
+const D=/*DATA*/null,R=D.reply,C=D.cards;let E=D.entries,MOX=D.moxfield_url||'';
+const ent=c=>E[c.e],po=c=>ent(c).proxy,mi=c=>ent(c).missing,ow=c=>ent(c).owned,sc=n=>'https://scryfall.com/search?q='+encodeURIComponent('!"'+n+'"');
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COL={W:'#f6f1d6',U:'#8cc4f4',B:'#a99fb0',R:'#f1957a',G:'#85c997',C:'#d1cbc4'},NAMES={W:'White',U:'Blue',B:'Black',R:'Red',G:'Green',C:'Colorless'};
 const TYPES=['Creature','Planeswalker','Battle','Instant','Sorcery','Artifact','Enchantment','Land'];
@@ -82,29 +92,34 @@ const cost=s=>esc(s).replace(/\{([^}]+)\}/g,(m,t)=>{const k=(t.match(/[WUBRGC]/)
 const typeOf=c=>c.land==='land'?'Land':TYPES.find(t=>c.t.split('—')[0].includes(t))||'Other';
 const colorOf=c=>c.id.length>1?'Multicolor':c.id||'C';
 C.forEach((c,i)=>{c.i=i;c.k=typeOf(c);c.text=(c.n+' '+c.t+' '+c.tx).toLowerCase()});
-const F={q:'',col:new Set,typ:new Set,mv:new Set,grp:'type',sort:'mv',view:'cat'},shut_=new Set,off=new Map;let z=10,shown=[];
+const F={q:'',col:new Set,typ:new Set,mv:new Set,grp:'type',sort:'mv',view:'cat',st:'all'},shut_=new Set,sel=new Set;let z=10,shown=[],lerr='';
 const mvb=c=>Math.min(Math.floor(c.mv),7);
 function pass(c){if(F.q&&!c.text.includes(F.q))return false;
+if(F.st==='owned'&&!ow(c)||F.st==='proxy'&&!po(c)||F.st==='missing'&&!mi(c))return false;
 if(F.col.size&&![...c.id||'C'].some(x=>F.col.has(x)))return false;
 if(F.typ.size&&!F.typ.has(c.k))return false;
 if(F.mv.size&&(c.k==='Land'||!F.mv.has(mvb(c))))return false;return true}
 function groups(){const l=C.filter(pass),cmp0=(a,b)=>F.sort==='name'?a.n.localeCompare(b.n):a.mv-b.mv||a.n.localeCompare(b.n);
-if(F.view==='all')return[['Whole deck',l.sort((a,b)=>(b.cmd-a.cmd)||cmp0(a,b))]];
+if(F.view==='all'||F.view==='list')return[['Whole deck',l.sort((a,b)=>(b.cmd-a.cmd)||cmp0(a,b))]];
 const g=new Map,put=(k,c)=>(g.get(k)||g.set(k,[]).get(k)).push(c);
 l.forEach(c=>put(c.cmd?'Command zone':F.grp==='role'?(c.k==='Land'?'Lands':'Spells'):F.grp==='type'?c.k:F.grp==='mv'?(c.k==='Land'?'Lands':mvb(c)>=7?'7+':String(mvb(c))):F.grp==='color'?(colorOf(c)==='C'?'Colorless':colorOf(c).length===1?NAMES[colorOf(c)]:'Multicolor'):'All cards',c));
 const ord=F.grp==='role'?['Command zone','Spells','Lands']:F.grp==='type'?['Command zone',...TYPES,'Other']:F.grp==='mv'?['Command zone','0','1','2','3','4','5','6','7+','Lands']:F.grp==='color'?['Command zone','White','Blue','Black','Red','Green','Multicolor','Colorless']:['Command zone','All cards'];
 const cmp=(a,b)=>F.sort==='name'?a.n.localeCompare(b.n):a.mv-b.mv||a.n.localeCompare(b.n);
 return ord.filter(k=>g.has(k)).map(k=>[k,g.get(k).sort(cmp)])}
-function cell(c){const o=off.get(c.i)||[0,0];
-return `<div class='cell${c.cmd?' cmd':''}' data-i=${c.i} style='--dx:${o[0]}px;--dy:${o[1]}px'><div class=card data-r='${esc(c.r)}'>
+function cell(c){
+return `<div class='cell${c.cmd?' cmd':''}' data-i=${c.i}><div class=card data-r='${esc(c.r)}'>${po(c)||mi(c)?`<span class=bdg>${po(c)?`<i class=p>proxy ×${po(c)}</i>`:''}${mi(c)?`<i class=m>missing ×${mi(c)}</i>`:''}</span>`:''}
 <div class=face><b>${esc(c.n)}</b><span>${cost(c.cost)}</span><em>${esc(c.t)}</em><p>${esc(c.tx)}</p></div>
 ${c.img?`<img src='${esc(c.img)}' alt='${esc(c.n)}' loading=lazy decoding=async draggable=false onerror='this.remove()'>`:''}
 <div class=foil></div><div class=glare></div>${c.q>1?`<span class=qty>×${c.q}</span>`:''}${c.cmd?'<span class=crown>★ Commander</span>':''}</div></div>`}
 function render(){const gs=groups();shown=gs.flatMap(g=>g[1]);const n=shown.reduce((a,c)=>a+c.q,0);
-$('#cards').innerHTML=(gs.map(([k,l])=>`<section class='grp${shut_.has(k)?' shut':''}'><h2 data-g='${esc(k)}'>${F.view==='all'?'':'<u></u>'}${esc(k)} <small>${l.reduce((a,c)=>a+c.q,0)} cards${k==='Whole deck'?'':' · '+l.length+' different'}</small></h2><div class=grid>${l.map(cell).join('')}</div></section>`).join('')||`<div class=empty>No cards match these filters.</div>`)
-+(!F.q&&!F.col.size&&!F.typ.size&&!F.mv.size&&(R.unknown_cards||[]).length?`<section class=grp><h2>Unknown cards <small>${R.unknown_cards.length}</small></h2><div class=grid>${R.unknown_cards.map(u=>`<div class='cell unk'><div class=card><div class=face><b>${esc(u.name)}</b><em>${u.reason==='not_found'?'Scryfall does not know this name':'Not fetched yet; asked again next request'}</em></div></div></div>`).join('')}</div></section>`:'');
-document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.v===F.view));$('#grp').disabled=F.view==='all';
+$('#cards').innerHTML=F.view==='list'?listHtml():(gs.map(([k,l])=>`<section class='grp${shut_.has(k)?' shut':''}'><h2 data-g='${esc(k)}'>${F.view==='all'?'':'<u></u>'}${esc(k)} <small>${l.reduce((a,c)=>a+c.q,0)} cards${k==='Whole deck'?'':' · '+l.length+' different'}</small></h2><div class=grid>${l.map(cell).join('')}</div></section>`).join('')||`<div class=empty>No cards match these filters.</div>`)
++(!F.q&&!F.col.size&&!F.typ.size&&!F.mv.size&&F.st==='all'&&(R.unknown_cards||[]).length?`<section class=grp><h2>Unknown cards <small>${R.unknown_cards.length}</small></h2><div class=grid>${R.unknown_cards.map(u=>`<div class='cell unk'><div class=card><div class=face><b>${esc(u.name)}</b><em>${u.reason==='not_found'?'Scryfall does not know this name':'Not fetched yet; asked again next request'}</em></div></div></div>`).join('')}</div></section>`:'');
+document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.v===F.view));$('#grp').disabled=F.view==='all'||F.view==='list';
 $('#count').textContent=n+' of '+C.reduce((a,c)=>a+c.q,0)+' cards';
+const sm=E.reduce((a,e)=>(a.o+=e.owned,a.p+=e.proxy,a.m+=e.missing,a.n+=e.qty,a),{o:0,p:0,m:0,n:0});
+$('#sumline').innerHTML=`<b>${sm.o}</b> owned · <b>${sm.p}</b> proxy · <b>${sm.m}</b> missing of <b>${sm.n}</b>`;
+document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===F.st));$('#copylist').hidden=!(F.st==='proxy'||F.st==='missing');
+const mc=$('#moxchip');mc.hidden=!MOX;if(MOX)mc.href=MOX;
 document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('on',F[b.dataset.t].has(b.dataset.v)||F[b.dataset.t].has(+b.dataset.v)));
 document.querySelectorAll('.bar').forEach(b=>b.classList.toggle('on',F.mv.has(+b.dataset.v)))}
 function side(){const cv=R.curve,co=R.colors,la=R.lands,lg=R.legality,cn=cv?cv.counts:{},mx=Math.max(1,...Object.values(cn)),snap=R.snapshot?` <span class=chip>snapshot v${R.snapshot.list_version}</span>`:'';
@@ -116,7 +131,8 @@ return `<div class=side><div><input type=search id=q placeholder='Search name, t
 <div><h3>Color identity</h3><div class=row>${[...'WUBRG','C'].map(k=>`<button class='tg c' data-t=col data-v=${k} style='background:${COL[k]}' title=${NAMES[k]}>${k==='C'?'◇':k}</button>`).join('')}</div></div>
 <div><h3>Type</h3><div class=row>${[...TYPES].filter(t=>tc[t]).map(t=>`<button class=tg data-t=typ data-v=${t}>${t} ${tc[t]}</button>`).join('')}</div></div>
 <div><h3>Group · Sort</h3><div class=row style='flex-wrap:nowrap'><select id=grp><option value=type>By type<option value=role>Spells vs lands<option value=mv>By mana value<option value=color>By color<option value=none>No groups</select><select id=sort><option value=mv>Mana value<option value=name>Name</select></div></div>
-<div><button class=btn id=reset>Reset layout</button> <button class=btn id=clear>Clear filters</button></div>
+<div><button class=btn id=clear>Clear filters</button></div>
+<div class=mox><h3>Moxfield</h3><input type=search id=moxin placeholder='https://moxfield.com/decks/…' autocomplete=off><div class=row><button class=btn id=moxsave title='Saves the link; empty clears it'>Save link</button><button class=btn id=moxcopy>Copy for Moxfield</button></div><div class=err id=moxerr></div></div>
 <div><button class='btn danger' id=del>Delete deck…</button></div>
 ${cv?`<div><h3>Mana curve${snap}</h3><div class=bars>${bars}</div><div class=kv style='margin-top:8px'><span>Average (nonland)</span><b>${cv.average_mana_value==null?'–':cv.average_mana_value.toFixed(2)}</b><span>Nonland cards</span><b>${cv.nonland_cards}</b></div></div>`:''}
 ${co?`<div><h3>Color pips</h3><div class=pips>${pips}</div><div class=kv style='margin-top:8px'><span>Deck identity</span><b>${esc(co.deck_identity||'–')}</b><span>Commander</span><b>${esc(co.commander_identity||'not marked')}</b></div></div>`:''}
@@ -124,36 +140,61 @@ ${la?`<div><h3>Lands</h3><div class=kv><span>Lands</span><b>${la.land_count}</b>
 ${lg?`<div><h3>Commander checks</h3><div class=kv><span>Deck size</span><b class=${lg.size_is_100?'ok':'bad'}>${lg.deck_size}</b><span>Commanders</span><b>${lg.commander_count}</b></div><div style='margin-top:6px;font-size:12px;display:grid;gap:4px'>${issue(lg.not_commander_legal.map(x=>x.name+' ('+x.status+')'),'Not legal')}${issue(lg.singleton_violations,'Duplicates')}${issue(lg.off_identity,'Off identity')}</div></div>`:''}</div>`}
 function boot(){const cm=C.filter(c=>c.cmd).map(c=>esc(c.n)).join(' + '),idn=(R.colors&&R.colors.commander_identity)||(R.colors&&R.colors.deck_identity)||'';
 $('#app').innerHTML=`<header><div><h1>${esc(R.deck_name)}</h1><div class=sub>${[...idn].map(k=>`<i class=m style='background:${COL[k]};font-size:1.1em'>${k}</i>`).join('')}<span>${cm}</span></div></div>
-<div class=sub><span class=chip>list v${R.list_version}</span>${R.cards_as_of?`<span class=chip title='Oldest card data in this deck. Legality is only as current as this.'>cards as of ${esc(R.cards_as_of.slice(0,10))}</span>`:''}<span class=chip id=count></span><button class=chip id=share title='Copy the link to this page'>Copy link</button></div></header>
+<div class=sub><span class=chip>list v${R.list_version}</span>${R.cards_as_of?`<span class=chip title='Oldest card data in this deck. Legality is only as current as this.'>cards as of ${esc(R.cards_as_of.slice(0,10))}</span>`:''}<span class=chip id=count></span><a class=chip id=moxchip target=_blank rel=noopener>Moxfield ↗</a><button class=chip id=share title='Copy the link to this page'>Copy link</button></div></header>
 ${R.status==='incomplete'?`<div class=banner>${esc(R.note||'Some cards are unknown.')}${R.snapshot?` Numbers on the left are from list v${R.snapshot.list_version}, computed ${esc(R.snapshot.computed_at.slice(0,10))}.`:''}</div>`:''}
-${side()}<main><div class=tabs><button class='tab on' data-v=cat>Categories</button><button class=tab data-v=all>Whole deck</button></div><div id=cards></div></main>`;
+${side()}<main><div class=statline><span id=sumline></span><div class=seg>${['all','owned','proxy','missing'].map(s=>`<button data-s=${s}>${s[0].toUpperCase()+s.slice(1)}</button>`).join('')}</div><button class=btn id=copylist hidden>Copy list</button></div>
+<div class=tabs><button class='tab on' data-v=cat>Categories</button><button class=tab data-v=all>Whole deck</button><button class=tab data-v=list>List</button></div><div id=cards></div></main>`;
+$('#moxin').value=MOX;
 $('#q').oninput=e=>{F.q=e.target.value.trim().toLowerCase();render()};$('#grp').onchange=e=>{F.grp=e.target.value;render()};
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{F.view=b.dataset.v;shut_.clear();render()});
-$('#cards').onclick=e=>{const h=e.target.closest('h2[data-g]');if(h&&F.view==='cat'){const k=h.dataset.g;shut_.has(k)?shut_.delete(k):shut_.add(k);h.parentNode.classList.toggle('shut')}};$('#sort').onchange=e=>{F.sort=e.target.value;render()};
+$('#cards').onclick=e=>{const b=e.target.closest('[data-b]');if(b){bump(+b.dataset.b,b.dataset.k,+b.dataset.d);return}
+const mk=e.target.closest('[data-mark]');if(mk){const names=shown.filter(c=>sel.has(c.i)).map(c=>ent(c).name);if(!names.length){lerr='Tick some cards first.';render();return}
+send({set:mk.dataset.mark,names}).then(ok=>{if(ok){sel.clear();render()}});return}
+if(e.target.id==='selall'){const all=shown.every(c=>sel.has(c.i));shown.forEach(c=>all?sel.delete(c.i):sel.add(c.i));render();return}
+const h=e.target.closest('h2[data-g]');if(h&&F.view==='cat'){const k=h.dataset.g;shut_.has(k)?shut_.delete(k):shut_.add(k);h.parentNode.classList.toggle('shut')}};$('#sort').onchange=e=>{F.sort=e.target.value;render()};
 $('#share').onclick=async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText(location.href);b.textContent='Copied ✓'}catch(_){b.textContent='Copy from the address bar'}setTimeout(()=>b.textContent='Copy link',1800)};
-$('#reset').onclick=()=>{off.clear();render()};$('#del').onclick=askDelete;$('#clear').onclick=()=>{F.q='';$('#q').value='';F.col.clear();F.typ.clear();F.mv.clear();render()};
+$('#cards').onchange=e=>{const t=e.target;if(t.dataset.sel!==undefined){t.checked?sel.add(+t.dataset.sel):sel.delete(+t.dataset.sel);render()}};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{F.st=b.dataset.s;render()});
+$('#copylist').onclick=e=>{const b=e.currentTarget,s=F.st,t=E.filter(x=>x[s]>0).map(x=>x[s]+' '+x.name).join('\n');b.textContent=copyText(t)?'Copied ✓':'Could not copy';setTimeout(()=>b.textContent='Copy list',1800)};
+$('#moxsave').onclick=async()=>{$('#moxerr').textContent='';const r=await post('moxfield',{moxfield_url:$('#moxin').value.trim()});if(r.ok){E=r.j.entries;MOX=r.j.moxfield_url||'';$('#moxin').value=MOX;render()}else $('#moxerr').textContent=r.msg};
+$('#moxcopy').onclick=e=>{const b=e.currentTarget,cm=E.filter(x=>x.commander),t=(cm.length?'Commander\n'+cm.map(x=>x.qty+' '+x.name).join('\n')+'\n\n':'')+E.filter(x=>!x.commander).map(x=>x.qty+' '+x.name).join('\n'),ok=copyText(t);const a=document.createElement('a');a.href=MOX||'https://moxfield.com';a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove();b.textContent=ok?'Copied ✓':'Could not copy';setTimeout(()=>b.textContent='Copy for Moxfield',1800)};
+$('#del').onclick=askDelete;$('#clear').onclick=()=>{F.q='';$('#q').value='';F.col.clear();F.typ.clear();F.mv.clear();render()};
 document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const s=F[b.dataset.t],v=b.dataset.v;s.has(v)?s.delete(v):s.add(v);render()});
 document.querySelectorAll('.bar').forEach(b=>b.onclick=()=>{const v=+b.dataset.v;F.mv.has(v)?F.mv.delete(v):F.mv.add(v);render()});render()}
 function tilt(card,e){const r=card.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height,s=card.style;
 s.setProperty('--ry',((x-.5)*18).toFixed(1)+'deg');s.setProperty('--rx',((.5-y)*14).toFixed(1)+'deg');s.setProperty('--mx',(x*100)+'%');s.setProperty('--my',(y*100)+'%');s.setProperty('--bx',(x*100)+'%');s.setProperty('--by',(y*100)+'%')}
 const flat=card=>['--rx','--ry'].forEach(p=>card.style.removeProperty(p));
 let drag=null;
+const drop=d=>{clearTimeout(d.t);d.el.classList.remove('drag');if(d.lift){d.el.style.removeProperty('--dx');d.el.style.removeProperty('--dy');flat(d.el.querySelector('.card'));setTimeout(()=>{if(!d.el.classList.contains('drag'))d.el.style.zIndex=''},260)}};
 document.addEventListener('pointermove',e=>{if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
-if(!drag.moved&&drag.mouse&&Math.hypot(dx,dy)>6){drag.moved=true;drag.el.classList.add('drag');drag.el.style.zIndex=++z}
-if(drag.moved){drag.el.style.setProperty('--dx',drag.ox+dx+'px');drag.el.style.setProperty('--dy',drag.oy+dy+'px');
-const k=drag.el.querySelector('.card');k.style.setProperty('--ry',Math.max(-18,Math.min(18,e.movementX*1.6))+'deg');k.style.setProperty('--rx',Math.max(-14,Math.min(14,-e.movementY*1.2))+'deg');tilt(k,e)}return}
+if(!drag.lift){if(Math.hypot(dx,dy)>8){drag.moved=true;clearTimeout(drag.t)}return}
+drag.el.style.setProperty('--dx',dx+'px');drag.el.style.setProperty('--dy',dy+'px');
+const k=drag.el.querySelector('.card');k.style.setProperty('--ry',Math.max(-18,Math.min(18,e.movementX*1.6))+'deg');k.style.setProperty('--rx',Math.max(-14,Math.min(14,-e.movementY*1.2))+'deg');tilt(k,e);return}
 const k=e.target.closest&&e.target.closest('.cell:not(.unk) .card');if(k)tilt(k,e)});
 document.addEventListener('pointerout',e=>{const k=e.target.closest&&e.target.closest('.card');if(k&&!drag)flat(k)});
-document.addEventListener('pointerdown',e=>{const el=e.target.closest('#cards .cell:not(.unk)');if(!el||e.button)return;const o=off.get(+el.dataset.i)||[0,0];drag={el,x:e.clientX,y:e.clientY,ox:o[0],oy:o[1],moved:false,mouse:e.pointerType!=='touch'}});
-document.addEventListener('pointercancel',()=>{if(drag){drag.el.classList.remove('drag');drag=null}});
-document.addEventListener('pointerup',e=>{if(!drag)return;const d=drag;drag=null;d.el.classList.remove('drag');
-if(d.moved){off.set(+d.el.dataset.i,[parseFloat(d.el.style.getPropertyValue('--dx')),parseFloat(d.el.style.getPropertyValue('--dy'))]);flat(d.el.querySelector('.card'))}else open(shown.findIndex(c=>c.i===+d.el.dataset.i))});
+document.addEventListener('pointerdown',e=>{const el=e.target.closest('#cards .cell:not(.unk)');if(!el||e.button)return;
+const d=drag={el,x:e.clientX,y:e.clientY,lift:false,moved:false,t:0};
+if(e.pointerType!=='touch')d.t=setTimeout(()=>{if(drag===d&&!d.moved){d.lift=true;el.classList.add('drag');el.style.zIndex=++z}},300)});
+document.addEventListener('pointercancel',()=>{if(drag){drop(drag);drag=null}});
+document.addEventListener('pointerup',e=>{if(!drag)return;const d=drag;drag=null;drop(d);
+if(!d.lift&&!d.moved)open(shown.findIndex(c=>c.i===+d.el.dataset.i))});
+async function post(path,body){try{const r=await fetch(location.pathname.replace(/\/$/,'')+'/'+path,{method:'POST',headers:{'X-Marduk':'status','Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));return r.ok?{ok:true,j}:{ok:false,msg:j.message||('Could not save ('+r.status+')')}}catch(e){return{ok:false,msg:'Could not save ('+e.message+')'}}}
+async function send(body){lerr='';const r=await post('status',body);if(r.ok)E=r.j.entries;else lerr=r.msg;render();return r.ok}
+function bump(i,k,d){const e=E[i],cur={o:e.owned,p:e.proxy,m:e.missing};
+if(d>0){const s=['o','p','m'].find(x=>x!==k&&cur[x]>0);if(!s)return;cur[s]--;cur[k]++}else{if(cur[k]<1)return;cur[k]--;cur[k==='o'?'p':'o']++}
+send({cards:[{name:e.name,owned:cur.o,proxy:cur.p,missing:cur.m}]})}
+function copyText(t){let ok=false;const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;opacity:0';document.body.appendChild(a);a.select();try{ok=document.execCommand('copy')}catch(_){}a.remove();if(!ok&&navigator.clipboard)navigator.clipboard.writeText(t).then(()=>{ok=true},()=>{});return ok}
+const stp=(c,k)=>{const e=ent(c),v={o:e.owned,p:e.proxy,m:e.missing}[k];return `<td><span class='stp${v?'':' z'}'><button data-b=${c.e} data-k=${k} data-d=-1 title='Move one copy out'>−</button><span>${v}</span><button data-b=${c.e} data-k=${k} data-d=1 title='Move one copy in'>+</button></span></td>`};
+function listHtml(){const rows=shown.map(c=>{const e=ent(c);return `<tr><td><input type=checkbox data-sel=${c.i}${sel.has(c.i)?' checked':''}></td><td class=n>${e.qty}</td><td><a class=nm href='${esc(sc(c.n))}' target=_blank rel=noopener>${esc(e.name)}</a>${c.cmd?' <span class=chip style=color:var(--gold)>Commander</span>':''}</td><td>${esc(c.t)}</td><td class=n>${c.k==='Land'?'–':c.mv}</td>${['o','p','m'].map(k=>stp(c,k)).join('')}</tr>`}).join('');
+const n=shown.filter(c=>sel.has(c.i)).length;
+return `<div class=lerr>${esc(lerr)}</div><div class=lbar><button class=btn id=selall>Select all shown</button><span>Mark selected:</span><button class=btn data-mark=owned>Owned</button><button class=btn data-mark=proxy>Proxy</button><button class=btn data-mark=missing>Missing</button><span class=chip>${n} selected</span></div>
+<table class=lt><thead><tr><th></th><th>Qty</th><th>Name</th><th>Type</th><th>MV</th><th>Owned</th><th>Proxy</th><th>Missing</th></tr></thead><tbody>${rows||'<tr><td colspan=8 class=empty>No cards match these filters.</td></tr>'}</tbody></table>`}
 let cur=0,back=false;
 function open(i){if(i<0)return;cur=i;back=false;paint();$('#mod').classList.add('open');document.documentElement.classList.add('lock')}
 function paint(){const c=shown[cur],img=back?c.back:c.img;
 $('#modin').innerHTML=`<div class=big><div class=card data-r='${esc(c.r)}' id=mc style='cursor:default'><div class=face><b>${esc(c.n)}</b><span>${cost(c.cost)}</span><em>${esc(c.t)}</em><p>${esc(c.tx)}</p></div>${img?`<img src='${esc(img)}' alt='${esc(c.n)}' onerror='this.remove()'>`:''}<div class=foil></div><div class=glare></div></div></div>
-<div class=info><h2>${esc(c.n)}</h2><div>${cost(c.cost)}</div><div>${esc(c.t)}</div><div class=tx>${esc(c.tx)}</div>
-<div class=row><span class=chip>×${c.q}</span>${c.cmd?'<span class=chip style=color:var(--gold)>Commander</span>':''}<span class=chip>${esc(c.r)} · ${esc(c.s.toUpperCase())}</span><span class=chip>MV ${c.mv}</span></div>
+<div class=info><h2><a class=nm href='${esc(sc(c.n))}' target=_blank rel=noopener title='Open on Scryfall'>${esc(c.n)}</a></h2><div>${cost(c.cost)}</div><div>${esc(c.t)}</div><div class=tx>${esc(c.tx)}</div>
+<div class=row><span class=chip>×${c.q}</span>${po(c)?`<span class=chip style=color:#9ec5ff>proxy ×${po(c)}</span>`:''}${mi(c)?`<span class=chip style=color:#ff9d8a>missing ×${mi(c)}</span>`:''}${c.cmd?'<span class=chip style=color:var(--gold)>Commander</span>':''}<span class=chip>${esc(c.r)} · ${esc(c.s.toUpperCase())}</span><span class=chip>MV ${c.mv}</span></div>
 <div class=row>${c.back?`<button class=btn id=flip>Flip face</button>`:''}<button class=btn id=prev>←</button><button class=btn id=next>→</button><button class=btn id=close>Close</button></div></div>`;
 const m=$('#mc');m.onpointerdown=e=>{try{m.setPointerCapture(e.pointerId)}catch(_){}tilt(m,e)};m.onpointermove=e=>tilt(m,e);m.onpointerleave=()=>flat(m);m.onpointerup=m.onpointercancel=()=>flat(m);$('#close').onclick=shut;$('#prev').onclick=()=>step(-1);$('#next').onclick=()=>step(1);const f=$('#flip');if(f)f.onclick=()=>{back=!back;paint()}}
 function askDelete(){const n=C.reduce((a,c)=>a+c.q,0);$('#modin').innerHTML=`<div class=ask><h2>Delete this deck?</h2><div>${esc(R.deck_name)}</div><div style='color:#9aa0c0'>${n} cards. The saved list and its snapshot are removed and this page stops working. Card data stays cached.</div><div class=err id=derr></div><div class=row><button class=btn id=dno>Keep it</button><button class='btn danger' id=dyes>Delete deck</button></div></div>`;

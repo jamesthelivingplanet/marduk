@@ -50,19 +50,26 @@ pub fn spec_inputs(s: Spec) -> str {
     }
 }
 
-/// The six tools once: both `/utcp` (manual_json) and `/mcp` (the catalog in mcp.blood) are built from this list, so names, descriptions and input schemas cannot drift apart.
+/// The eight tools once: both `/utcp` (manual_json) and `/mcp` (the catalog in mcp.blood) are built from this list, so names, descriptions and input schemas cannot drift apart.
 pub fn specs() -> Vec<Spec> {
     let deck_id = r#"{"deck_id":{"type":"string","description":"The deck_id returned by save_deck or list_decks."}}"#
+    let status_item = r#"{"type":"object","properties":{"name":{"type":"string","description":"The card name; case and punctuation do not matter, and the front face of a double-faced card is enough."},"owned":{"type":"integer","description":"Copies owned (default 0)."},"proxy":{"type":"integer","description":"Copies that are proxies (default 0)."},"missing":{"type":"integer","description":"Copies still missing (default 0)."}},"required":["name"]}"#
+    let only_prop = r#"{"deck_id":{"type":"string","description":"The deck_id returned by save_deck or list_decks."},"only":{"type":"string","enum":["owned","proxy","missing"],"description":"Optional: list only cards with copies in this status. With proxy or missing the reply also has `text`, one `qty name` line per card using that status's count."}}"#
     [
         nested("save_deck",
-            "Save a Commander decklist and get its deck_id, its curve, color, land and legality numbers. Send the list once as `decklist`: one `1 Card Name` per line (`1x` and a trailing `(SET) 123` are fine). Mark the commander (two for partners) by putting it under a `Commander` header line, or by adding `*CMDR*` or `[Commander]` at the end of its line. Sideboard, maybeboard and companion sections are ignored. To change a saved deck, call save_deck again with its `deck_id` and the new list; the snapshot is updated. Without a deck_id a new deck is created.",
-            r#"{"decklist":{"type":"string","description":"The whole decklist, lines separated by newlines."},"name":{"type":"string","description":"Optional deck name; defaults to the commander names."},"deck_id":{"type":"string","description":"Only to replace the list of an already saved deck."}}"#,
+            "Save a Commander decklist and get its deck_id, its curve, color, land and legality numbers. Send the list once as `decklist`: one `1 Card Name` per line (`1x` and a trailing `(SET) 123` are fine). Mark the commander (two for partners) by putting it under a `Commander` header line, or by adding `*CMDR*` or `[Commander]` at the end of its line. Sideboard, maybeboard and companion sections are ignored. To change a saved deck, call save_deck again with its `deck_id` and the new list; the snapshot is updated. Without a deck_id a new deck is created. Copies of a card are owned unless a status says otherwise: send `statuses` to record which copies are proxies or missing (owned + proxy + missing must equal its copies; the reply has status_summary and statuses_changed). Status changes do not change list_version.",
+            "{\"decklist\":{\"type\":\"string\",\"description\":\"The whole decklist, lines separated by newlines.\"},\"name\":{\"type\":\"string\",\"description\":\"Optional deck name; defaults to the commander names.\"},\"deck_id\":{\"type\":\"string\",\"description\":\"Only to replace the list of an already saved deck.\"},\"statuses\":{\"type\":\"array\",\"items\":$status_item,\"description\":\"Optional card statuses to save with the list. For each card owned + proxy + missing must equal its copies in the list (a count left out is 0); if any card breaks this nothing is saved. Cards you leave out keep their status. Changing only statuses with the same list keeps list_version.\"},\"moxfield_url\":{\"type\":\"string\",\"description\":\"Optional link to the deck on Moxfield (https://moxfield.com/decks/...); an empty string clears it.\"}}",
             r#"["decklist"]"#),
+        nested("set_status",
+            "Change which copies of a deck's cards are owned, proxies or missing, without touching the list: list_version stays the same. A card's owned + proxy + missing must equal the copies in the deck (a count left out is 0); any card that breaks this, or a name that is not in the deck or matches two cards, rejects the whole call and nothing is saved. Names ignore case and punctuation, and a double-faced card can be named by its front face. Use `set` (owned, proxy or missing) with `names` to mark all copies of those cards, or without `names` to mark the whole deck; use `cards` to split copies exactly, for example 2 copies as 1 owned and 1 proxy. Both may be given: `set` is applied first, then `cards`. The reply has the new summary and `statuses_changed`.",
+            "{\"deck_id\":{\"type\":\"string\",\"description\":\"The deck_id returned by save_deck or list_decks.\"},\"set\":{\"type\":\"string\",\"enum\":[\"owned\",\"proxy\",\"missing\"],\"description\":\"Mark all copies of the cards in `names` (the whole deck when `names` is empty or left out) with this status.\"},\"names\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Card names for `set`.\"},\"cards\":{\"type\":\"array\",\"items\":$status_item,\"description\":\"Exact counts per card; owned + proxy + missing must equal the copies in the deck.\"}}",
+            r#"["deck_id"]"#),
+        flat("get_deck", "Read a saved deck's cards with their status: every entry has name, qty, commander, owned, proxy and missing, and `summary` totals them. Pass `only` (owned, proxy or missing) to list just the cards with copies in that status; with proxy or missing the reply also has `text`, one `qty name` line per card using that status's count, ready to paste into a shopping or proxy list. Needs no Scryfall access.", only_prop, r#"["deck_id"]"#),
         flat("get_curve", "Mana value counts of a saved deck's nonland cards (copies counted, commanders listed separately), with the average mana value.", deck_id.clone(), r#"["deck_id"]"#),
         flat("get_colors", "Color pips per color (hybrid and Phyrexian symbols are kept in their own buckets), how many cards include each color in their color identity, the commander's identity, and any cards outside it.", deck_id.clone(), r#"["deck_id"]"#),
         flat("get_lands", "Land count (modal double-faced spell-lands are counted apart from true lands), basic lands by name, nonbasic lands, and lands by type line.", deck_id.clone(), r#"["deck_id"]"#),
         flat("delete_deck", "Does NOT delete anything: a deck can only be deleted by the user, on its page. Call it when the user wants a deck removed: it returns the deck's name, commanders, card count and view_url. Tell the user those details and give them view_url; the page has a Delete deck button that asks them to confirm. Never say a deck was deleted unless the user tells you they deleted it.", deck_id.clone(), r#"["deck_id"]"#),
-        flat("list_decks", "List the saved decks with their deck_id, name, commanders, list version and the date of their last complete snapshot. Needs no Scryfall access.", "{}", "[]"),
+        flat("list_decks", "List the saved decks with their deck_id, name, commanders, list version, how many cards are owned, proxy and missing, and the date of their last complete snapshot. Needs no Scryfall access.", "{}", "[]"),
     ]
 }
 
@@ -72,12 +79,12 @@ pub fn manual_json(base: str) -> str {
     "{\"manual_version\":\"1.0.0\",\"utcp_version\":\"1.0.0\",\"tools\":[${std.text.join(tools, ",")}]}"
 }
 
-test "the manual is valid JSON naming six tools with absolute loopback URLs" {
+test "the manual is valid JSON naming eight tools with absolute loopback URLs" {
     let v = std.json.decode<std.json.Value>(manual_json("http://127.0.0.1:8491"))?
     let text = std.json.encode(v)
     assert text.contains("\"name\":\"save_deck\"")
     assert text.contains("\"url\":\"http://127.0.0.1:8491/tools/get_lands\"")
     assert text.contains("\"body_field\":\"body\"")
     assert manual_json("https://box.ts.net:8492").contains("\"url\":\"https://box.ts.net:8492/tools/get_curve\"")
-    assert manual_json("http://127.0.0.1:8491").split("\"call_template_type\"").len() == 7
+    assert manual_json("http://127.0.0.1:8491").split("\"call_template_type\"").len() == 9
 }

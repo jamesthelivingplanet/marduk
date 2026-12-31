@@ -1,0 +1,341 @@
+namespace marduk
+
+// Per-deck card status: which copies of a card are owned, proxies, or still missing.
+// `owned` is derived: qty - proxy - missing. A card with no row is fully owned. Statuses never touch the list, its version or its dates.
+
+@derive(sql.Row)
+pub struct StatusRow {
+    pub deck_id: str
+    pub card_key: str
+    pub proxy: i64
+    pub missing: i64
+}
+
+/// One status the caller sends: how the copies of a card split. A count left out is 0, and the three must add up to the copies in the deck.
+@derive(std.Json)
+pub struct StatusIn {
+    pub name: Option<str>
+    pub owned: Option<i64>
+    pub proxy: Option<i64>
+    pub missing: Option<i64>
+}
+
+@derive(std.Json)
+pub struct Summary {
+    pub total: u64
+    pub owned: u64
+    pub proxy: u64
+    pub missing: u64
+}
+
+@derive(std.Json)
+pub struct StatusEntry {
+    pub name: str
+    pub qty: u64
+    pub commander: bool
+    pub owned: u64
+    pub proxy: u64
+    pub missing: u64
+}
+
+/// The answer of get_deck.
+@derive(std.Json)
+pub struct DeckStatus {
+    pub deck_id: str
+    pub deck_name: str
+    pub list_version: i64
+    pub view_url: str
+    pub moxfield_url: str
+    pub summary: Summary
+    pub entries: Vec<StatusEntry>
+    /// With `only` = proxy or missing: one `qty name` line per card, using that status's count.
+    @std.Json(omit_empty)
+    pub text: Option<str>
+}
+
+/// The answer of set_status.
+@derive(std.Json)
+pub struct SetReply {
+    pub deck_id: str
+    pub summary: Summary
+    pub statuses_changed: u64
+    pub list_version: i64
+    pub list_changed: bool
+    pub note: str
+}
+
+/// A deck entry with its status counts.
+pub struct Item {
+    pub name: str
+    pub key: str
+    pub qty: u64
+    pub commander: bool
+    pub proxy: u64
+    pub missing: u64
+}
+
+priv fn owned_of(it: Item) -> u64 { it.qty - it.proxy - it.missing }
+
+priv fn bad_status(error: str, message: str) -> Rejected {
+    Rejected { status: 400, error: error.clone(), message: message.clone() }
+}
+
+// ---- storage ----
+
+pub fn status_rows(deck_id: str) -> Vec<StatusRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT deck_id, card_key, proxy, missing FROM card_status WHERE deck_id = $deck_id".query_as<StatusRow>()?
+}
+
+pub fn status_clear(deck_id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM card_status WHERE deck_id = $deck_id".exec()?
+}
+
+/// Replaces the deck's status rows by the items' counts; an item with no proxy and no missing copies has no row.
+pub fn status_store(deck_id: str, items: Vec<Item>) needs { sql.Db } fails { sql.Error } {
+    status_clear(deck_id)?
+    for it in items {
+        if it.proxy > 0 || it.missing > 0 {
+            let key = it.key.clone()
+            let p = it.proxy.to_i64()
+            let m = it.missing.to_i64()
+            let _ = sql"INSERT INTO card_status(deck_id, card_key, proxy, missing) VALUES($deck_id, $key, $p, $m)".exec()?
+        }
+    }
+}
+
+pub fn deck_set_moxfield(deck_id: str, url: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE decks SET moxfield_url = $url WHERE id = $deck_id".exec()?
+}
+
+// ---- items ----
+
+/// If a card's proxy + missing copies exceed its copies, shrink missing first, then proxy. Returns what was changed, in words.
+priv fn fit_counts(name: str, qty: u64, proxy: u64, missing: u64) -> (u64, u64, Option<str>) {
+    if proxy + missing <= qty { return (proxy, missing, .None) }
+    let over = proxy + missing - qty
+    let cut_m: u64 = if missing < over { missing } else { over }
+    let m = missing - cut_m
+    let p = proxy - (over - cut_m)
+    (p, m, .Some("$name: proxy $proxy to $p, missing $missing to $m (the deck now has $qty)"))
+}
+
+/// The entries of a list with their stored statuses. Rows of cards no longer in the list are dropped; a card whose copies
+/// shrank below its proxy + missing keeps what fits (missing is cut first) and says so in `adjusted`.
+pub fn items_for(entries: Vec<Entry>, rows: Vec<StatusRow>, mut adjusted: Vec<str>) -> Vec<Item> {
+    let by_key: Map<str, StatusRow> = Map.new()
+    for r in rows { by_key.insert(r.card_key.clone(), r.clone()) }
+    let out: Vec<Item> = []
+    for e in entries {
+        let p: u64 = 0
+        let m: u64 = 0
+        if by_key.get_view(e.key) is .Some(r) {
+            p = if r.proxy > 0 { r.proxy.to_u64() } else { 0 }
+            m = if r.missing > 0 { r.missing.to_u64() } else { 0 }
+        }
+        let (p2, m2, note) = fit_counts(e.name, e.qty, p, m)
+        if note is .Some(n) { adjusted.push(n) }
+        out.push(Item { name: e.name.clone(), key: e.key.clone(), qty: e.qty, commander: e.commander, proxy: p2, missing: m2 })
+    }
+    out
+}
+
+pub fn summary_of(items: Vec<Item>) -> Summary {
+    let s = Summary { total: 0, owned: 0, proxy: 0, missing: 0 }
+    for it in items {
+        s.total += it.qty
+        s.proxy += it.proxy
+        s.missing += it.missing
+        s.owned += owned_of(it.clone())
+    }
+    s
+}
+
+pub fn entries_of(items: Vec<Item>) -> Vec<StatusEntry> {
+    items.map { it => StatusEntry { name: it.name.clone(), qty: it.qty, commander: it.commander, owned: owned_of(it.clone()), proxy: it.proxy, missing: it.missing } }
+}
+
+/// How many cards have different proxy/missing counts in `b` than in `a` (same cards, same order).
+pub fn count_diff(a: Vec<Item>, b: Vec<Item>) -> u64 {
+    let n: u64 = 0
+    for i in 0..a.len() {
+        if a[i].proxy != b[i].proxy || a[i].missing != b[i].missing { n += 1 }
+    }
+    n
+}
+
+// ---- name matching ----
+
+/// A name with case, punctuation and the `//` of double-faced names removed, spaces collapsed.
+priv fn loose_key(s: str) -> str {
+    let t = name_key(s)
+    let drop: Vec<str> = [",", "'", ".", ":", ";", "!", "?", "\"", "(", ")", "[", "]", "{", "}", "*", "#", "&", "+", "\u{2014}", "\u{2013}"]
+    for p in drop { t = t.replace(p, "") }
+    for p in ["-", "/", "_"] { t = t.replace(p, " ") }
+    name_key(t)
+}
+
+/// The two ways a card may be named: its front face alone, or the whole `A // B`.
+priv fn match_names(s: str) -> Vec<str> {
+    let front: str = try { sub(s, 0, s.find(" // ")?).clone() } catch { std.NotFound { .. } => s.clone() }
+    [loose_key(front), loose_key(s)]
+}
+
+/// The positions of the deck entries a name stands for. A name exactly like an entry's (case aside) wins; otherwise the loose_key match.
+priv fn find_items(items: Vec<Item>, q: str) -> Vec<u64> {
+    let exact = name_key(q)
+    let hits: Vec<u64> = []
+    for i in 0..items.len() {
+        if items[i].key == exact { hits.push(i) }
+    }
+    if hits.len() == 1 { return hits }
+    let wanted = match_names(q)
+    let out: Vec<u64> = []
+    for i in 0..items.len() {
+        let have = match_names(items[i].name)
+        let hit = false
+        for w in wanted { if have.contains(w) { hit = true } }
+        if hit { out.push(i) }
+    }
+    out
+}
+
+// ---- edits (all in memory: nothing is written until every edit passed) ----
+
+priv fn put_counts(mut items: Vec<Item>, i: u64, owned: i64, proxy: i64, missing: i64, mut errs: Vec<str>) {
+    let name = items[i].name.clone()
+    let qty = items[i].qty
+    if owned < 0 || proxy < 0 || missing < 0 {
+        errs.push("$name: counts cannot be negative")
+        return
+    }
+    let sum = owned + proxy + missing
+    if sum != qty.to_i64() {
+        errs.push("$name: owned + proxy + missing is $sum but the deck has $qty copies")
+        return
+    }
+    items[i].proxy = proxy.to_u64()
+    items[i].missing = missing.to_u64()
+}
+
+priv fn one_item(mut items: Vec<Item>, q: str, mut errs: Vec<str>) -> Option<u64> {
+    let hits = find_items(items.clone(), q)
+    if hits.is_empty() {
+        errs.push("$q: no card of that name is in the deck")
+        return .None
+    }
+    if hits.len() > 1 {
+        let names: Vec<str> = hits.map { h => items[h].name.clone() }
+        errs.push("$q: matches several cards (${std.text.join(names, ", ")}); use the full name")
+        return .None
+    }
+    .Some(hits[0])
+}
+
+/// Applies `set` (to `names`, or to the whole deck without names), then the exact `cards`. Rejects everything if any part is wrong.
+pub fn edit_items(mut items: Vec<Item>, set: Option<str>, names: Vec<str>, cards: Vec<StatusIn>) fails { Rejected } {
+    let errs: Vec<str> = []
+    if set is .Some(how) {
+        if how != "owned" && how != "proxy" && how != "missing" {
+            errs.push("set must be owned, proxy or missing, not `$how`")
+        } else {
+            let targets: Vec<u64> = []
+            if names.is_empty() {
+                for i in 0..items.len() { targets.push(i) }
+            } else {
+                for n in names {
+                    if one_item(mut items, n.clone(), mut errs) is .Some(i) { targets.push(i) }
+                }
+            }
+            for i in targets {
+                let q = items[i].qty.to_i64()
+                if how == "owned" { put_counts(mut items, i, q, 0, 0, mut errs) }
+                else if how == "proxy" { put_counts(mut items, i, 0, q, 0, mut errs) }
+                else { put_counts(mut items, i, 0, 0, q, mut errs) }
+            }
+        }
+    }
+    for c in cards {
+        let .Some(n) = c.name.clone() else {
+            errs.push("a status entry has no `name`")
+            continue
+        }
+        if one_item(mut items, n.clone(), mut errs) is .Some(i) {
+            put_counts(mut items, i, c.owned ?? 0, c.proxy ?? 0, c.missing ?? 0, mut errs)
+        }
+    }
+    if !errs.is_empty() {
+        fail bad_status("invalid_status", "Nothing was changed. ${std.text.join(errs, "; ")}")
+    }
+}
+
+pub fn check_moxfield(url: str) fails { Rejected } {
+    if url.is_empty() { return }
+    let ok = (url.starts_with("https://moxfield.com/decks/") || url.starts_with("https://www.moxfield.com/decks/")) && url.len() <= 300
+    if !ok || url.contains(" ") || url.contains("\"") || url.contains("<") || url.contains("\\") || url.contains("'") {
+        fail bad_status("invalid_moxfield_url", "moxfield_url must be a https://moxfield.com/decks/... link (or empty to clear it).")
+    }
+}
+
+// ---- the tools ----
+
+priv fn status_items(deck: DeckRow) -> Vec<Item> needs { sql.Db } fails { sql.Error } {
+    let parsed = parse_decklist(deck.list_text)
+    let adjusted: Vec<str> = []
+    items_for(parsed.entries, status_rows(deck.id)?, mut adjusted)
+}
+
+priv fn status_deck(deck_id: str) -> DeckRow needs { sql.Db } fails { sql.Error, Rejected } {
+    deck_get(deck_id)? ?? fail Rejected { status: 404, error: "deck_not_found", message: "No saved deck has the deck_id `$deck_id`. Use list_decks to see saved decks." }
+}
+
+priv fn status_base() -> str needs { sql.Db } fails { sql.Error } {
+    meta_get("public_url")? ?? "http://127.0.0.1:${PORT}"
+}
+
+/// The entries of a deck with their statuses. `only` (owned, proxy or missing) keeps the cards with copies of that status; proxy and missing add `text`.
+pub fn deck_status(deck_id: str, only: Option<str>) -> DeckStatus needs { sql.Db } fails { sql.Error, Rejected } {
+    let deck = status_deck(deck_id)?
+    let items = status_items(deck.clone())?
+    let which = only.clone() ?? ""
+    if !which.is_empty() && which != "owned" && which != "proxy" && which != "missing" {
+        fail bad_status("invalid_only", "only must be owned, proxy or missing, not `$which`.")
+    }
+    let shown: Vec<StatusEntry> = []
+    let lines: Vec<str> = []
+    for e in entries_of(items.clone()) {
+        let n: u64 = if which == "owned" { e.owned } else if which == "proxy" { e.proxy } else if which == "missing" { e.missing } else { e.qty }
+        if which.is_empty() || n > 0 {
+            if which == "proxy" || which == "missing" { lines.push("$n ${e.name}") }
+            shown.push(e.clone())
+        }
+    }
+    let text: Option<str> = if which == "proxy" || which == "missing" { .Some(std.text.join(lines, "\n")) } else { .None }
+    DeckStatus {
+        deck_id: deck.id.clone(), deck_name: deck.name.clone(), list_version: deck.version, view_url: "${status_base()?}/decks/${deck.id}",
+        moxfield_url: deck.moxfield_url.clone(), summary: summary_of(items), entries: shown, text: text,
+    }
+}
+
+/// Changes statuses only: the list, its version and its dates stay as they are.
+pub fn set_status(deck_id: str, set: Option<str>, names: Vec<str>, cards: Vec<StatusIn>) -> SetReply needs { sql.Db } fails { sql.Error, Rejected } {
+    let deck = status_deck(deck_id)?
+    if set.is_none() && cards.is_empty() {
+        fail bad_status("nothing_to_set", "set_status needs `set` (owned, proxy or missing, optionally with `names`) or `cards` ([{name, owned, proxy, missing}]).")
+    }
+    let items = status_items(deck.clone())?
+    let before = items.clone()
+    edit_items(mut items, set, names, cards)?
+    status_store(deck.id.clone(), items.clone())?
+    SetReply {
+        deck_id: deck.id.clone(), summary: summary_of(items.clone()), statuses_changed: count_diff(before, items), list_version: deck.version,
+        list_changed: false, note: "Statuses saved. The list and list_version did not change.",
+    }
+}
+
+/// Sets or clears (empty) the deck's Moxfield link.
+pub fn set_moxfield(deck_id: str, url: str) -> str needs { sql.Db } fails { sql.Error, Rejected } {
+    let deck = status_deck(deck_id)?
+    check_moxfield(url)?
+    deck_set_moxfield(deck.id.clone(), url)?
+    url.clone()
+}
