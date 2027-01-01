@@ -4,10 +4,10 @@ namespace marduk
 // they come from the role variables of tokens.css and theme.css (see DESIGN.md).
 
 /// The head tags both pages need: the design-system stylesheets, tokens first.
-pub const HEAD_LINKS: str = "<link rel=\"stylesheet\" href=\"/assets/tokens.css\"><link rel=\"stylesheet\" href=\"/assets/theme.css\"><link rel=\"stylesheet\" href=\"/assets/dropdown.css\"><script src=\"/assets/dropdown.js\" defer></script>"
+pub const HEAD_LINKS: str = "<link rel=\"stylesheet\" href=\"/assets/tokens.css\"><link rel=\"stylesheet\" href=\"/assets/theme.css\"><link rel=\"stylesheet\" href=\"/assets/dropdown.css\"><script src=\"/assets/dropdown.js\" defer></script><link rel=\"icon\" href=\"/assets/icon.svg\" type=\"image/svg+xml\"><link rel=\"icon\" href=\"/assets/icon-32.png\" sizes=\"32x32\" type=\"image/png\"><link rel=\"apple-touch-icon\" href=\"/assets/apple-touch-icon.png\"><link rel=\"manifest\" href=\"/assets/manifest.webmanifest\">"
 
-/// The Content-Security-Policy of both pages: own styles, scripts (the page's inline script and the shared dropdown.js) and fonts, Scryfall card images, nothing else.
-pub const PAGE_CSP: str = "default-src 'none'; img-src https://cards.scryfall.io data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self'"
+/// The Content-Security-Policy of both pages: own styles, scripts (the page's inline script and the shared dropdown.js) and fonts, own icons and manifest, Scryfall card images, nothing else.
+pub const PAGE_CSP: str = "default-src 'none'; img-src https://cards.scryfall.io data: 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self'; manifest-src 'self'"
 
 /// The header mark: a 63:88 card outline holding a thin red eye seal ringed by 24 wedges, five mana diamonds, the MARDUK wordmark.
 /// Links to the decks grid. Pure SVG and CSS classes (the colours are role variables), no outside requests.

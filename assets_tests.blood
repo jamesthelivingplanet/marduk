@@ -181,3 +181,77 @@ test "dropdown.css and dropdown.js are served with the right types, and dropdown
         assert serve_js("assets", "../dropdown.js").status == 404
     }
 }
+
+test "the shipped icons and manifest are served with the right types, and unsafe or unknown names are 404" {
+    provide { std.sys.Host } {
+        for name in ["icon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png"] {
+            let r = serve_asset("assets", name)
+            assert r.status == 200 && r.content_type == "image/png"
+            assert size_of(r) > 500
+            assert r.header("x-content-type-options") == .Some("nosniff")
+            assert (r.header("cache-control") ?? "").contains("max-age")
+        }
+        let svg = serve_asset("assets", "icon.svg")
+        assert svg.status == 200 && svg.content_type == "image/svg+xml"
+        let svg_text = bytes_of(svg)
+        assert svg_text.contains("#0d0a12") && svg_text.contains("#e01b24") && !svg_text.contains("<script")
+        let ico = serve_asset("assets", "favicon.ico")
+        assert ico.status == 200 && ico.content_type == "image/x-icon" && size_of(ico) > 500
+        let m = serve_asset("assets", "manifest.webmanifest")
+        assert m.status == 200 && m.content_type == "application/manifest+json"
+        let text = bytes_of(m)
+        assert text.contains("\"short_name\": \"Marduk\"") && text.contains("\"start_url\": \"/decks\"") && text.contains("\"purpose\": \"maskable\"")
+        assert text.contains("/assets/icon-512.png") && text.contains("/assets/icon.svg") && text.contains("\"sizes\": \"any\"")
+        assert serve_image("assets", "nope.png").status == 404
+        assert serve_image("assets", "../icon.png").status == 404
+        assert serve_image("assets", ".hidden.png").status == 404
+        assert serve_image("assets", "tokens.css").status == 404
+        assert serve_image("assets", "icon.gif").status == 404
+        assert serve_manifest("assets", "nope.webmanifest").status == 404
+        assert serve_manifest("assets", "icon.svg").status == 404
+        assert serve_manifest("assets", "../manifest.webmanifest").status == 404
+        assert serve_asset("assets", "dropdown.js").content_type == "text/javascript; charset=utf-8"
+        assert serve_asset("assets", "theme.css").content_type == "text/css; charset=utf-8"
+    }
+}
+
+test "GET /favicon.ico and the icon routes answer, and are 404 when the files are missing" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
+        init_store()?
+        assert http.call(.Get, "/favicon.ico").status == 404
+        assert http.call(.Get, "/assets/icon-192.png").status == 404
+        let dir = assets_dir()
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write(std.path.join(dir, "favicon.ico"), std.bytes.of_str("icofake"))?
+        std.sys.Fs.write(std.path.join(dir, "icon-192.png"), std.bytes.of_str("pngfake"))?
+        std.sys.Fs.write(std.path.join(dir, "manifest.webmanifest"), std.bytes.of_str("{}"))?
+        let f = http.call(.Get, "/favicon.ico")
+        assert f.status == 200 && f.content_type == "image/x-icon" && bytes_of(f) == "icofake"
+        let a = http.call(.Get, "/assets/favicon.ico")
+        assert a.status == 200 && a.content_type == "image/x-icon"
+        let p = http.call(.Get, "/assets/icon-192.png")
+        assert p.status == 200 && p.content_type == "image/png" && bytes_of(p) == "pngfake"
+        let m = http.call(.Get, "/assets/manifest.webmanifest")
+        assert m.status == 200 && m.content_type == "application/manifest+json"
+        assert http.call(.Get, "/assets/icon.svg").status == 404
+        assert http.call(.Get, "/favicon.png").status == 404
+    }
+}
+
+test "both pages link the icons and the manifest and the CSP allows them" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, DeckApi } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let saved = save_plain(LIST, .Some("Izzet"), .None)?
+        for path in ["/decks", "/decks/${saved.deck_id}"] {
+            let r = http.call(.Get, path)
+            let csp = r.header("content-security-policy") ?? ""
+            assert csp.contains("img-src https://cards.scryfall.io data: 'self'") && csp.contains("manifest-src 'self'")
+            let h = bytes_of(r)
+            assert h.contains("<link rel=\"icon\" href=\"/assets/icon.svg\" type=\"image/svg+xml\">")
+            assert h.contains("<link rel=\"icon\" href=\"/assets/icon-32.png\" sizes=\"32x32\" type=\"image/png\">")
+            assert h.contains("<link rel=\"apple-touch-icon\" href=\"/assets/apple-touch-icon.png\">")
+            assert h.contains("<link rel=\"manifest\" href=\"/assets/manifest.webmanifest\">")
+        }
+    }
+}

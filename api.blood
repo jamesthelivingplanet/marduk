@@ -21,6 +21,7 @@ priv const R_PAGE_OWNER: u32 = 18
 priv const R_GRID: u32 = 19
 priv const R_ASSET: u32 = 20
 priv const R_FONT: u32 = 21
+priv const R_FAVICON: u32 = 22
 
 /// The fields a tool may be given. They arrive as the JSON body, or (when a client sends plain arguments) in the query string.
 @derive(std.Json)
@@ -123,6 +124,7 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock, std.sys.Env,
         b.add(.Get, "/healthz", R_HEALTH)?
         b.add(.Get, "/decks", R_GRID)?
         b.add(.Get, "/assets/{name}", R_ASSET)?
+        b.add(.Get, "/favicon.ico", R_FAVICON)?
         b.add(.Get, "/assets/fonts/{name}", R_FONT)?
         b.add(.Get, "/decks/{id}", R_VIEW)?
         b.add(.Post, "/tools/save_deck", R_SAVE)?
@@ -266,7 +268,8 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock, std.sys.Env,
                     e => http.Response.text(500, "The deck database failed: $e"),
                 }
             },
-            R_ASSET => if (req.param(0) ?? "").ends_with(".js") { serve_js(assets_dir(), req.param(0) ?? "") } else { serve_css(assets_dir(), req.param(0) ?? "") },
+            R_ASSET => serve_asset(assets_dir(), req.param(0) ?? ""),
+            R_FAVICON => serve_asset(assets_dir(), "favicon.ico"),
             R_FONT => serve_font(assets_dir(), req.param(0) ?? ""),
             R_MCP => run_mcp(req),
             R_MCP_OTHER | R_MCP_DELETE => problem(405, "method_not_allowed", "This MCP endpoint answers POST only.").with_header("Allow", "POST"),

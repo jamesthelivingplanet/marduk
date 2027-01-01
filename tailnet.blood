@@ -54,8 +54,9 @@ pub fn share_on_tailnet() -> Shared needs { std.sys.Process, std.sys.Env } {
         return Shared { url: .None, tools_url: .None, note: "tailnet sharing unavailable: `tailscale serve` failed (is Tailscale installed, running and logged in?)" }
     }
     if one_port.is_none() {
-        // The pages link their stylesheets and fonts at /assets/..., so that path is shared too (still only static files).
+        // The pages link their stylesheets and fonts at /assets/..., so that path is shared too, with `/favicon.ico` (still only static files).
         let _assets: Option<std.sys.Output> = try std.sys.Process.run(ts(["serve", "--bg", "--yes", "--https=$shared_port", "--set-path=/assets", "http://127.0.0.1:${PORT}/assets"]))
+        let _favicon: Option<std.sys.Output> = try std.sys.Process.run(ts(["serve", "--bg", "--yes", "--https=$shared_port", "--set-path=/favicon.ico", "http://127.0.0.1:${PORT}/favicon.ico"]))
     }
     let status: Option<std.sys.Output> = try std.sys.Process.run(ts(["status", "--json"]))
     let .Some(out) = status else {
