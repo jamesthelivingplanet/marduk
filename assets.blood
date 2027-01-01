@@ -1,6 +1,6 @@
 namespace marduk
 
-// The design-system files the pages link to: `/assets/tokens.css`, `/assets/theme.css` and `/assets/fonts/<name>.woff2`.
+// The design-system files the pages link to: `/assets/tokens.css`, `/assets/theme.css`, `/assets/dropdown.css`, `/assets/dropdown.js` and `/assets/fonts/<name>.woff2`.
 // They are plain files in an assets directory (see `assets_dir`), read on each request, so a restyle needs no rebuild.
 
 /// Where the asset files live: `$MARDUK_ASSETS`; else `assets/` beside the executable when it holds `tokens.css`; else `~/.repositories/marduk/assets`.
@@ -48,6 +48,12 @@ priv fn file_response(path: str, content_type: str, cache: str) -> http.Response
 pub fn serve_css(dir: str, name: str) -> http.Response needs { std.sys.Fs } {
     if !safe_name(name) || !name.ends_with(".css") { return not_found() }
     file_response(std.path.join(dir, name), "text/css; charset=utf-8", "public, max-age=3600")
+}
+
+/// `GET /assets/<name>.js`: the shared script (dropdown.js). Same short cache.
+pub fn serve_js(dir: str, name: str) -> http.Response needs { std.sys.Fs } {
+    if !safe_name(name) || !name.ends_with(".js") { return not_found() }
+    file_response(std.path.join(dir, name), "text/javascript; charset=utf-8", "public, max-age=3600")
 }
 
 /// `GET /assets/fonts/<name>.woff2`: the self-hosted fonts. Cached for a year; a new font gets a new file name.

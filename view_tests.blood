@@ -10,7 +10,7 @@ test "the page embeds the deck, escapes the title and cannot be broken out of th
         assert html.contains("<\\/script><script>alert(1)<\\/script>")
         assert html.contains("\"n\":\"Sol Ring\"")
         assert html.contains("https://img/sol.jpg")
-        assert html.split("</script>").len() == 2
+        assert html.split("</script>").len() == 3 // the dropdown.js tag and the page script
         assert !html.contains("__TITLE__")
         assert !html.contains("/*DATA*/null")
     }

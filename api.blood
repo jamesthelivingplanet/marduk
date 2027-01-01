@@ -266,7 +266,7 @@ layer DeckApi: http.App needs { sql.Db, http.Client, std.sys.Clock, std.sys.Env,
                     e => http.Response.text(500, "The deck database failed: $e"),
                 }
             },
-            R_ASSET => serve_css(assets_dir(), req.param(0) ?? ""),
+            R_ASSET => if (req.param(0) ?? "").ends_with(".js") { serve_js(assets_dir(), req.param(0) ?? "") } else { serve_css(assets_dir(), req.param(0) ?? "") },
             R_FONT => serve_font(assets_dir(), req.param(0) ?? ""),
             R_MCP => run_mcp(req),
             R_MCP_OTHER | R_MCP_DELETE => problem(405, "method_not_allowed", "This MCP endpoint answers POST only.").with_header("Allow", "POST"),
