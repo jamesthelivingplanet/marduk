@@ -30,3 +30,22 @@ test "the page carries each entry's status counts, the Moxfield link and the sta
         assert html.contains("https://scryfall.com/search?q=")
     }
 }
+
+test "the card popup has a labelled Status select with Owned, Proxy, Missing, a Mixed option for split copies, and saves through the status route" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        init_store()?
+        http.ClientStubCtrl.on_post("/cards/collection", 200, FIXTURE)
+        let saved = save_plain(LIST, .None, .None)?
+        let html = deck_view(saved.deck_id)?
+        assert html.contains("<label for=stsel>Status</label><select id=stsel>")
+        assert html.contains("Owned") && html.contains("Proxy") && html.contains("Missing")
+        assert html.contains("STN={owned:'Owned',proxy:'Proxy',missing:'Missing'}")
+        assert html.contains("<option value=mixed selected disabled>Mixed (")
+        assert html.contains("s.parts.join(', ')")
+        assert html.contains("Use the List tab to set each copy")
+        assert html.contains("setAll(c,ss.value,ss)")
+        assert html.contains("send({cards:[{name:e.name,owned:mk('owned'),proxy:mk('proxy'),missing:mk('missing')}]})")
+        assert html.contains("id=sterr")
+        assert html.contains("min-height:44px") && html.contains(".stf select:focus-visible{box-shadow:0 0 0 2px var(--focus)}")
+    }
+}

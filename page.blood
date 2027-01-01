@@ -54,6 +54,7 @@ box-shadow:0 6px 18px color-mix(in srgb,var(--void) 70%,transparent);transform:p
 @media(max-width:760px){.mod .in{flex-direction:column;gap:var(--s4);overflow:auto;max-height:96vh;touch-action:pan-y;overscroll-behavior:contain}.mod .big{margin-top:var(--s1)}}
 .mod .big{width:min(400px,78vw);flex:none}.mod .info{max-width:420px;display:flex;flex-direction:column;gap:var(--s3)}
 .mod h2{font-size:26px}.mod .tx{white-space:pre-line}
+.stf{display:grid;gap:var(--s1)}.stf select:focus-visible{box-shadow:0 0 0 2px var(--focus)}.stf .stn{font-size:13px;color:var(--dim)}
 .ask{max-width:380px;text-align:center;display:grid;gap:var(--s3);padding:var(--s5);border-radius:var(--radius-l);background:var(--panel);border:1px solid var(--line);box-shadow:0 30px 80px color-mix(in srgb,var(--void) 80%,transparent)}.ask h2{font-size:22px}.ask .row{justify-content:center}
 .gone{display:grid;place-items:center;min-height:70vh;text-align:center;font:900 22px/1.4 var(--font-title);text-transform:uppercase}
 .statline{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3) var(--s4);margin:0 0 var(--s4)}
@@ -186,19 +187,24 @@ function listHtml(){const rows=shown.map(c=>{const e=ent(c);return `<tr><td><inp
 const n=shown.filter(c=>sel.has(c.i)).length;
 return `<div class=lerr>${esc(lerr)}</div><div class=lbar><button class=btn id=selall>Select all shown</button><span>Mark selected:</span><button class=btn data-mark=owned>Owned</button><button class=btn data-mark=proxy>Proxy</button><button class=btn data-mark=missing>Missing</button><span class=chip>${n} selected</span></div>
 <div class=lw><table class=lt><thead><tr><th></th><th>Qty</th><th>Name</th><th>Type</th><th>MV</th><th>Price</th><th><span class='dot o'></span>Owned</th><th><span class='dot p'></span>Proxy</th><th><span class='dot x'></span>Missing</th></tr></thead><tbody>${rows||'<tr><td colspan=9class=empty>No cards match these filters.</td></tr>'}</tbody></table></div>`}
-let cur=0,back=false;
-function open(i){if(i<0)return;cur=i;back=false;paint();$('#mod').classList.add('open');document.documentElement.classList.add('lock')}
-function paint(){const c=shown[cur],img=back?c.back:c.img;
+let cur=0,back=false,pin=null;
+const STN={owned:'Owned',proxy:'Proxy',missing:'Missing'};
+function stState(e){const k=['owned','proxy','missing'],v=k.find(x=>e[x]===e.qty);return v?{v,parts:[]}:{v:'mixed',parts:k.filter(x=>e[x]>0).map(x=>e[x]+' '+x)}}
+function stField(e){const s=stState(e);return `<div class=stf><label for=stsel>Status</label><select id=stsel>${s.v==='mixed'?`<option value=mixed selected disabled>Mixed (${esc(s.parts.join(', '))})</option>`:''}${Object.keys(STN).map(k=>`<option value=${k}${s.v===k?' selected':''}>${STN[k]}</option>`).join('')}</select>${s.v==='mixed'?`<div class=stn>Copies differ. Use the List tab to set each copy, or pick a status here to set all ${e.qty}.</div>`:''}<div class=err id=sterr></div></div>`}
+async function setAll(c,v,sl){const e=ent(c),n=e.qty,mk=k=>v===k?n:0;sl.disabled=true;const ok=await send({cards:[{name:e.name,owned:mk('owned'),proxy:mk('proxy'),missing:mk('missing')}]});const msg=lerr;lerr='';const j=shown.findIndex(x=>x.i===c.i);if(j>=0){cur=j;pin=null}else pin=c;paint();if(!ok)$('#sterr').textContent=msg;$('#stsel').focus()}
+function open(i){if(i<0)return;cur=i;pin=null;back=false;paint();$('#mod').classList.add('open');document.documentElement.classList.add('lock')}
+function paint(){const c=pin||shown[cur],img=back?c.back:c.img;
 $('#modin').innerHTML=`<div class=big><div class=card data-r='${esc(c.r)}' id=mc style='cursor:default'><div class=face><b>${esc(c.n)}</b><span>${cost(c.cost)}</span><em>${esc(c.t)}</em><p>${esc(c.tx)}</p></div>${img?`<img src='${esc(img)}' alt='${esc(c.n)}' onerror='this.remove()'>`:''}<div class=foil></div><div class=glare></div></div></div>
 <div class=info><h2><a class=nm href='${esc(sc(c.n))}' target=_blank rel=noopener title='Open on Scryfall'>${esc(c.n)}</a></h2><div>${cost(c.cost)}</div><div>${esc(c.t)}</div><div class=tx>${esc(c.tx)}</div>
+${stField(ent(c))}
 <div class=row><span class=chip>×${c.q}</span>${po(c)?`<span class=chip><span class='dot p'></span>proxy ×${po(c)}</span>`:''}${mi(c)?`<span class=chip><span class='dot x'></span>missing ×${mi(c)}</span>`:''}${c.cmd?'<span class=chip>Commander</span>':''}<span class=chip>${esc(c.r)} · ${esc(c.s.toUpperCase())}</span><span class=chip>MV ${c.mv}</span>${ent(c).price_usd?`<a class=chip href='${esc(buy(c))}' target=_blank rel=noopener>$${esc(ent(c).price_usd)} · buy</a>`:''}</div>
 <div class=row>${c.back?`<button class=btn id=flip>Flip face</button>`:''}<button class=btn id=prev>←</button><button class=btn id=next>→</button><button class=btn id=close>Close</button></div></div>`;
-const m=$('#mc');m.onpointerdown=e=>{try{m.setPointerCapture(e.pointerId)}catch(_){}tilt(m,e)};m.onpointermove=e=>tilt(m,e);m.onpointerleave=()=>flat(m);m.onpointerup=m.onpointercancel=()=>flat(m);$('#close').onclick=shut;$('#prev').onclick=()=>step(-1);$('#next').onclick=()=>step(1);const f=$('#flip');if(f)f.onclick=()=>{back=!back;paint()}}
+const m=$('#mc');m.onpointerdown=e=>{try{m.setPointerCapture(e.pointerId)}catch(_){}tilt(m,e)};m.onpointermove=e=>tilt(m,e);m.onpointerleave=()=>flat(m);m.onpointerup=m.onpointercancel=()=>flat(m);const ss=$('#stsel');ss.onchange=()=>setAll(c,ss.value,ss);$('#close').onclick=shut;$('#prev').onclick=()=>step(-1);$('#next').onclick=()=>step(1);const f=$('#flip');if(f)f.onclick=()=>{back=!back;paint()}}
 function askDelete(){const n=C.reduce((a,c)=>a+c.q,0);$('#modin').innerHTML=`<div class=ask><h2>Delete this deck?</h2><div>${esc(R.deck_name)}</div><div class=dim>${n} cards. The saved list and its snapshot are removed and this page stops working. Card data stays cached.</div><div class=err id=derr></div><div class=row><button class=btn id=dno>Keep it</button><button class='btn primary' id=dyes>Delete deck</button></div></div>`;
 $('#mod').classList.add('open');document.documentElement.classList.add('lock');$('#dno').onclick=shut;$('#dno').focus();
 $('#dyes').onclick=async()=>{$('#dyes').disabled=true;try{const r=await fetch(location.pathname.replace(/\/$/,'')+'/delete',{method:'POST',headers:{'X-Marduk':'delete'}});if(!r.ok)throw new Error(r.status);shut();document.title='Deck deleted';$('#app').innerHTML='<div class=gone>Deck deleted.<br>Save its list again to bring it back.</div>'}catch(e){$('#dyes').disabled=false;$('#derr').textContent='Could not delete it ('+e.message+').'}}}
-const shut=()=>{$('#mod').classList.remove('open');document.documentElement.classList.remove('lock')},step=d=>{cur=(cur+d+shown.length)%shown.length;back=false;paint()};
+const shut=()=>{pin=null;$('#mod').classList.remove('open');document.documentElement.classList.remove('lock')},step=d=>{pin=null;cur=(cur+d+shown.length)%shown.length;back=false;paint()};
 $('#mod').onclick=e=>{if(e.target.id==='mod')shut()};
-addEventListener('keydown',e=>{if(!$('#mod').classList.contains('open'))return;if(e.key==='Escape')shut();if(e.key==='ArrowLeft')step(-1);if(e.key==='ArrowRight')step(1)});
+addEventListener('keydown',e=>{if(!$('#mod').classList.contains('open'))return;if(e.key==='Escape')shut();if(e.target.tagName==='SELECT')return;if(e.key==='ArrowLeft')step(-1);if(e.key==='ArrowRight')step(1)});
 boot();
 </script></body></html>"#

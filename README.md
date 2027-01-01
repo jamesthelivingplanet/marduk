@@ -97,6 +97,7 @@ and use *Mark selected* to set them all at once. Changes are saved with `POST /d
 and runs the same code as `set_status`); errors show inline. The side panel has a Moxfield link field (`POST /decks/<id>/moxfield`, same header; empty
 clears it) and a *Copy for Moxfield* button that copies the decklist (a Commander section, then `qty name` lines) and opens the saved Moxfield link, or
 moxfield.com when there is none. Marduk makes no calls to Moxfield.
+The card popup has a *Status* dropdown (Owned / Proxy / Missing) that sets all copies of that card; a split card shows a disabled *Mixed (…)* option, and the List tab has the per-copy steppers.
 
 Prices: each card image has a price chip (top right) and the List tab a Price column, both linking to the TCGplayer purchase link Scryfall gives (or the
 Scryfall page when it has none); no chip when Scryfall has no USD price. With the Missing filter on, the summary shows the missing total (price x missing
