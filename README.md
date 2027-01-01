@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.svg" width="120" alt="Marduk logo"></p>
+
 # Marduk
 
 **A Commander deck tool for AI agents. Save a decklist, ask questions about it, get numbers that code computed. Written in Blood.**
